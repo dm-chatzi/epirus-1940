@@ -13,7 +13,8 @@ extends Node
 ##   - A gesture starts in _unhandled_input(), so a press on UI never starts one.
 ##   - While a gesture is active it listens in _input(), before the UI, so a
 ##     control under the cursor cannot swallow the release.
-##   - An active gesture consumes right clicks, so they cannot become orders.
+##   - An active gesture consumes right clicks and the stop key, so they cannot become
+##     orders while the player is still choosing units.
 ##   - Nothing is selected until release. Shift is read at release, for both
 ##     clicks and drags. During a drag, a preview shows what release would select.
 ##   - Escape, Alt (camera look), the middle button (camera pan), losing focus and
@@ -118,6 +119,8 @@ func _input(event: InputEvent) -> void:
 	elif _is_key_press(event, KEY_ESCAPE):
 		_cancel_gesture("Escape")
 		# Otherwise the same key press would go on to clear the selection.
+		get_viewport().set_input_as_handled()
+	elif event.is_action(&"command_stop"):
 		get_viewport().set_input_as_handled()
 
 

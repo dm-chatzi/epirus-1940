@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/move_marker.gd" id="1_marker"]
+[ext_resource type="Shader" path="res://shaders/move_marker.gdshader" id="2_shader"]
+
+[sub_resource type="ShaderMaterial" id="Mat_marker"]
+render_priority = 2
+shader = ExtResource("2_shader")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_marker"]
+material = SubResource("Mat_marker")
+
+[node name="MoveMarker" type="MeshInstance3D"]
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_marker")
+script = ExtResource("1_marker")

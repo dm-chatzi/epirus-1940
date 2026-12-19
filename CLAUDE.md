@@ -39,16 +39,21 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Tests for selection and move orders (state, plus synthetic mouse/keyboard input on the real main scene):
+Automated tests, run both (synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
+    <same exe> --headless --path . --script res://tests/test_commands.gd
+
+Shared helpers are in tests/test_base.gd.
 
 They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
-check or an unexpected engine error/warning. One warning about a missing Camera3D is expected and announced.
+check or an unexpected engine error/warning. Expected and announced: one warning about a missing Camera3D
+(selection tests) and one error about an unknown command (command tests).
 
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
-  (scripts/ground.gd), one CameraRig, one Selection, 10 units under Units. Script: scripts/main.gd.
+  (scripts/ground.gd), one CameraRig, one Selection, 10 units under Units, plus
+  CommandDispatcher, MoveConfirmation and RouteOverlay. Script: scripts/main.gd.
 - scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
   ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
   Controls: wheel / PageUp / PageDown zoom; middle-drag, arrow keys (WASD too) and
@@ -56,16 +61,44 @@ check or an unexpected engine error/warning. One warning about a missing Camera3
   resets tilt, double Backspace also resets rotation and zoom; Home flies back to the
   start position. Tilt gets steeper when zoomed out. Clamped to its `ground`.
   All speeds and limits are @export vars at the top of the script.
-- scripts/ground.gd: Ground, the only source of the map boundaries, derived from its mesh.
-  The camera uses clamp_point(), move orders use contains_point(). Real terrain will
-  replace it, together with the flat y = 0 ray in main.gd.
+- scripts/ground.gd: Ground, the only source of the map boundaries and the surface height, derived
+  from its mesh (flat and level, not tilted). The camera uses clamp_point(), CommandDispatcher uses
+  contains_point() and get_surface_point(). Real terrain will replace it, together with the flat y = 0 ray in main.gd.
 - scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1,
-  a Selectable component and a SelectionRing.
-- scripts/unit.gd: class Unit, move_to(target) walks in a straight line at 3 m/s.
-- scripts/main.gd: right-click -> ray from the active camera hits the y = 0 plane ->
-  _issue_move_order() calls move_to() on the selected units. Destinations outside the Ground
-  are ignored (not clamped), and existing orders continue. Temporary: this function is
-  the single place to replace with MoveCommand. No commands or navigation yet.
+  components Selectable, OrderQueue and Mover, and a SelectionRing. scripts/unit.gd has no logic.
+- scripts/main.gd: turns player input into commands for the selected units. The click becomes a
+  point with a ray from the active camera to the flat y = 0 plane.
+
+## Command system
+- Flow: main.gd (or later the AI) -> CommandDispatcher.submit(command, entities) -> each entity's
+  OrderQueue -> its Mover. Everything up to the visuals works without input, camera or Selection.
+- scripts/command.gd, move_command.gd, stop_command.gd: read-only plain data, shared by all recipients.
+  MoveCommand has get_destination() and get_queue_mode() (REPLACE or APPEND).
+- Command immutability: values go in through the constructor and come out through methods; a Command
+  has no public variables (a test checks this). GDScript has no private fields, so writing an
+  underscored field or calling _init() again still works: never do it from outside the class.
+- Move destinations: the dispatcher rejects non-finite points first, then points outside the map. Then
+  it makes its own MoveCommand with the height of the ground (the sender's height is ignored). Queues,
+  command_accepted, markers and routes all use that object, never the sender's. Do not correct heights
+  anywhere else, and do not give orders to OrderQueue or Mover directly: they check nothing.
+- scripts/command_dispatcher.gd: the one entry point. Checks first, so a rejected command changes
+  nothing. Returns the number of recipients; emits command_accepted once per command.
+- scripts/order_queue.gd: component, owns the active and pending orders of one entity (later: one
+  squad). Must be a direct child of the entity; find it with OrderQueue.find_for(entity).
+  orders_changed = any change; order_completed = arrived, never for cancelled or replaced orders.
+- scripts/mover.gd: component, straight-line movement in _process(), no navigation. Only OrderQueue
+  should use it. Arrival comes only from advance(), at most one per step, so orders never recurse.
+- Controls: right click replaces orders, Shift + right click appends a waypoint, X (InputMap action
+  command_stop, physical key, so it works on a Greek layout) stops and drops all orders.
+- Visuals only read gameplay state: scripts/move_confirmation.gd spawns one scenes/move_marker.tscn per
+  accepted move; scenes/route_overlay.tscn draws the routes of the selected, moving units
+  (MultiMesh quads and shaders). Tune them in those two scenes.
+- Routes have two looks with the same geometry: passive (subtle, default) and emphasized (while Shift
+  is held). scripts/route_overlay.gd blends them with one number, the emphasis, through shader
+  parameters only. Turn off `show_passive_routes` to show routes only with Shift. It processes only
+  while a selected unit is moving or the emphasis is changing.
+- Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
+- A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
 
 ## Selection system
 - scenes/selection.tscn: Selection (root, state) > Controller (input) and CanvasLayer/SelectionBox (visual).
@@ -87,10 +120,11 @@ check or an unexpected engine error/warning. One warning about a missing Camera3
   the preview follows Shift live.
 - Right-click ownership: an active selection gesture (pending click or box) and a camera drag (Alt or
   middle button) consume right clicks, so main.gd never sees them. New mouse gestures should do the same.
+  A selection gesture also consumes the stop key.
 - To make an entity selectable: add a Selectable child at its visual centre, set `entity`, and
   connect `selected_changed` to set_selected() and `preview_changed` to set_preview() of a
   SelectionRing (see scenes/unit.tscn).
-- Debug output: `debug_logging` on Selection/Controller (selection) and on Main (move orders).
+- Debug output: `debug_logging` on Selection/Controller.
 - Limitations: no terrain/building occlusion; units ordered to one point end up on top of each
   other (no formations); the drag box is fixed to the screen, not the ground, if the camera pans.
 
@@ -103,4 +137,4 @@ check or an unexpected engine error/warning. One warning about a missing Camera3
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Possible next steps
-- Command objects (MoveCommand), replacing _issue_move_order() in main.gd.
+- Movement along navigation paths (NavigationServer), replacing the inside of Mover.

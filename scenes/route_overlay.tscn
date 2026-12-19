@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/route_overlay.gd" id="1_overlay"]
+[ext_resource type="Shader" path="res://shaders/route_line.gdshader" id="2_line"]
+[ext_resource type="Shader" path="res://shaders/waypoint_marker.gdshader" id="3_waypoint"]
+
+[sub_resource type="ShaderMaterial" id="Mat_line"]
+shader = ExtResource("2_line")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_leg"]
+size = Vector2(1, 1)
+
+[sub_resource type="MultiMesh" id="MultiMesh_legs"]
+transform_format = 1
+mesh = SubResource("PlaneMesh_leg")
+
+[sub_resource type="ShaderMaterial" id="Mat_waypoint"]
+render_priority = 1
+shader = ExtResource("3_waypoint")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_waypoint"]
+
+[sub_resource type="MultiMesh" id="MultiMesh_waypoints"]
+transform_format = 1
+use_custom_data = true
+mesh = SubResource("PlaneMesh_waypoint")
+
+[node name="RouteOverlay" type="Node3D" node_paths=PackedStringArray("legs", "markers")]
+top_level = true
+script = ExtResource("1_overlay")
+legs = NodePath("Legs")
+markers = NodePath("Waypoints")
+
+[node name="Legs" type="MultiMeshInstance3D" parent="."]
+material_override = SubResource("Mat_line")
+cast_shadow = 0
+multimesh = SubResource("MultiMesh_legs")
+
+[node name="Waypoints" type="MultiMeshInstance3D" parent="."]
+material_override = SubResource("Mat_waypoint")
+cast_shadow = 0
+multimesh = SubResource("MultiMesh_waypoints")

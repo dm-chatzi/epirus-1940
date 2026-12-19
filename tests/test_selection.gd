@@ -1,51 +1,14 @@
-extends SceneTree
+extends "res://tests/test_base.gd"
 ## Automated tests for selection and for the move orders that depend on it.
-## Exit code is 1 if a check fails or the engine reports an unexpected error or warning.
 ## Run: <godot console exe> --headless --path . --script res://tests/test_selection.gd
 ##
 ## State tests use bare nodes. Input tests load the real main scene and push
 ## synthetic events through the viewport, so they cover the scene wiring too.
 
-## The tests click at screen positions, so they set their own viewport size instead
-## of depending on the window or on project.godot.
-const VIEWPORT_SIZE: Vector2i = Vector2i(1280, 720)
-
-
-## Records engine errors and warnings, which do not fail a run by themselves.
-class ErrorRecorder extends Logger:
-	var messages: Array[String] = []
-	var _mutex: Mutex = Mutex.new() # the engine may log from any thread
-
-	func _log_error(
-		_function: String, file: String, line: int, code: String, rationale: String,
-		_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]
-	) -> void:
-		_mutex.lock()
-		messages.append("%s (%s:%d)" % [rationale if rationale != "" else code, file, line])
-		_mutex.unlock()
-
-
-var _recorder: ErrorRecorder = ErrorRecorder.new()
-var _checks: int = 0
-var _failures: int = 0
 var _notifications: int = 0
 
-# Main scene under test, set by _load_main().
-var _main: Node3D
-var _rig: CameraRig
-var _selection: Selection
-var _box: SelectionBox
 
-
-func _initialize() -> void:
-	OS.add_logger(_recorder)
-	await _set_up_viewport()
-	if root.get_visible_rect().size != Vector2(VIEWPORT_SIZE):
-		printerr("Test viewport is %s, expected %s; stopping." % [
-			root.get_visible_rect().size, VIEWPORT_SIZE
-		])
-		quit(1)
-		return
+func _run() -> void:
 	await _test_state()
 	await _load_main()
 	await _test_clicks()
@@ -60,23 +23,6 @@ func _initialize() -> void:
 	await _test_map_boundaries()
 	await _test_missing_camera()
 	await _test_movement_and_removal()
-	_check(_recorder.messages.is_empty(), "no engine errors, got %s" % [_recorder.messages])
-	OS.remove_logger(_recorder)
-	print("%d checks, %d failed" % [_checks, _failures])
-	quit(1 if _failures > 0 else 0)
-
-
-## Fixes the logical size, whatever the real window size is.
-func _set_up_viewport() -> void:
-	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
-	root.content_scale_size = VIEWPORT_SIZE
-	await process_frame
-	var corner := Control.new()
-	corner.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(corner)
-	_check(corner.size == Vector2(VIEWPORT_SIZE), "UI uses the test viewport size")
-	corner.free()
 
 
 # --- Selection state ---
@@ -146,19 +92,6 @@ func _make_selectable() -> Selectable:
 
 
 # --- Input, on the real main scene ---
-
-func _load_main() -> void:
-	for leftover: Node in get_nodes_in_group(Selectable.GROUP):
-		(leftover as Selectable).entity.free()
-	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate() as Node3D
-	root.add_child(_main)
-	_rig = _main.get_node("CameraRig") as CameraRig
-	_rig.edge_pan_enabled = false # the real mouse must not move the camera
-	_selection = _main.get_node("Selection") as Selection
-	_box = _selection.get_node("CanvasLayer/SelectionBox") as SelectionBox
-	await process_frame
-	await process_frame
-
 
 func _test_clicks() -> void:
 	_click(_at(1))
@@ -531,60 +464,12 @@ func _test_movement_and_removal() -> void:
 
 # --- Helpers ---
 
-func _unit(number: int) -> Unit:
-	return _main.get_node_or_null("Units/Unit_%02d" % number) as Unit
-
-
-func _at(number: int) -> Vector2:
-	var anchor: Node3D = _unit(number).get_node("Selectable") as Node3D
-	return root.get_camera_3d().unproject_position(anchor.global_position)
-
-
-func _selectable(number: int) -> Selectable:
-	return _unit(number).get_node("Selectable") as Selectable
-
-
 func _ring(number: int) -> SelectionRing:
 	return _unit(number).get_node("SelectionRing") as SelectionRing
 
 
 func _ring_visible(number: int) -> bool:
 	return _ring(number).visible
-
-
-## Waits until a full frame of _process() has run (the signal fires just before it).
-func _frame() -> void:
-	await process_frame
-	await process_frame
-
-
-func _screen(world_position: Vector3) -> Vector2:
-	return root.get_camera_3d().unproject_position(world_position)
-
-
-func _empty_ground() -> Vector2:
-	return _screen(Vector3(1.5, 0, 6))
-
-
-func _is_moving(number: int) -> bool:
-	return _unit(number).get("_moving")
-
-
-func _target_of(number: int) -> Vector3:
-	return _unit(number).get("_target")
-
-
-func _rect_around(numbers: Array[int]) -> Rect2:
-	var rect := Rect2(_at(numbers[0]), Vector2.ZERO)
-	for number: int in numbers:
-		rect = rect.expand(_at(number))
-	return rect.grow(12.0)
-
-
-func _stop_units() -> void:
-	for number: int in range(1, 11):
-		_unit(number).move_to(_unit(number).global_position)
-		_unit(number).set("_moving", false) # now, not on the next frame
 
 
 ## Jumps the camera straight to a pose, skipping its smoothing.
@@ -597,88 +482,11 @@ func _set_camera(yaw_deg: float, distance: float, tilt_deg: float) -> void:
 	_rig.set("_target_tilt_offset_deg", tilt_deg)
 
 
-func _press(at: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
-	_push_button(at, button, shift, true)
-
-
-func _release(at: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
-	_push_button(at, button, shift, false)
-
-
-func _right_click(at: Vector2) -> void:
-	_press(at, MOUSE_BUTTON_RIGHT)
-	_release(at, MOUSE_BUTTON_RIGHT)
-
-
-## `held` is the mask of other buttons that are down at the same time.
-func _push_button(
-	at: Vector2, button: MouseButton, shift: bool, pressed: bool,
-	held: int = 0, alt: bool = false
-) -> void:
-	var event := InputEventMouseButton.new()
-	event.button_index = button
-	event.button_mask = held | ((1 << (button - 1)) if pressed else 0)
-	event.alt_pressed = alt
-	event.position = at
-	event.shift_pressed = shift
-	event.pressed = pressed
-	root.push_input(event, true)
-
-
-func _move(to: Vector2, mask: int = MOUSE_BUTTON_MASK_LEFT, shift: bool = false) -> void:
-	var event := InputEventMouseMotion.new()
-	event.shift_pressed = shift
-	event.position = to
-	event.button_mask = mask
-	root.push_input(event, true)
-
-
-func _key(keycode: Key) -> void:
-	_key_event(keycode, true)
-	_key_event(keycode, false)
-
-
-func _key_event(keycode: Key, pressed: bool) -> void:
-	var event := InputEventKey.new()
-	event.keycode = keycode
-	event.pressed = pressed
-	root.push_input(event, true)
-
-
-func _click(at: Vector2, shift: bool = false) -> void:
-	_press(at, MOUSE_BUTTON_LEFT, shift)
-	_release(at, MOUSE_BUTTON_LEFT, shift)
-
-
-func _drag(from: Vector2, to: Vector2, shift: bool = false) -> void:
-	_press(from, MOUSE_BUTTON_LEFT, shift)
-	_move(to, MOUSE_BUTTON_MASK_LEFT, shift)
-	_release(to, MOUSE_BUTTON_LEFT, shift)
-
-
-func _start_drag(area: Rect2) -> void:
-	_press(area.position)
-	_move(area.end)
-
-
-func _selected_numbers() -> Array[int]:
-	var numbers: Array[int] = []
-	for entity: Node3D in _selection.get_selected_entities():
-		numbers.append(String(entity.name).trim_prefix("Unit_").to_int())
-	numbers.sort()
-	return numbers
-
-
 ## The box is gone, and a late release must not change the selection.
 func _check_cancelled(area: Rect2, reason: String) -> void:
 	_check(not _box.visible, "%s hides the box" % reason)
 	_release(area.end)
 	_check_selected([1], "%s keeps the selection" % reason)
-
-
-func _check_selected(expected: Array[int], label: String) -> void:
-	var actual: Array[int] = _selected_numbers()
-	_check(actual == expected, "%s (expected %s, got %s)" % [label, expected, actual])
 
 
 ## Compares every ring with the expected confirmed and previewed units.
@@ -702,10 +510,3 @@ func _check_rings(selected: Array[int], previewed: Array[int], label: String) ->
 func _check_notified(expected: int, label: String) -> void:
 	_check(_notifications == expected, "%s (got %d)" % [label, _notifications])
 	_notifications = 0
-
-
-func _check(passed: bool, label: String) -> void:
-	_checks += 1
-	if not passed:
-		_failures += 1
-		printerr("FAIL: ", label)

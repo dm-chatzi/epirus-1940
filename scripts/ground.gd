@@ -1,8 +1,10 @@
 class_name Ground
 extends MeshInstance3D
-## The playable ground: the single source of truth for the map boundaries.
+## The playable ground: the single source of truth for the map boundaries and the
+## height of the surface.
 ##
-## The boundaries come from the mesh itself, so resizing the mesh is enough.
+## Both come from the mesh itself, so resizing or moving it is enough. The surface is
+## flat and level: the node may be moved, scaled or turned around Y, but not tilted.
 ## Temporary flat version. Real terrain will replace it, together with the flat
 ## y = 0 ray in main.gd.
 
@@ -14,9 +16,19 @@ func contains_point(point: Vector3) -> bool:
 
 ## The nearest point inside the boundaries, at the same height.
 func clamp_point(point: Vector3) -> Vector3:
-	var bounds: AABB = global_transform * get_aabb()
+	var bounds: AABB = _get_bounds()
 	return Vector3(
 		clampf(point.x, bounds.position.x, bounds.end.x),
 		point.y,
 		clampf(point.z, bounds.position.z, bounds.end.z)
 	)
+
+
+## The point of the surface directly above or below this one. Real terrain will look
+## up its height here. The point must be inside the boundaries.
+func get_surface_point(point: Vector3) -> Vector3:
+	return Vector3(point.x, _get_bounds().end.y, point.z)
+
+
+func _get_bounds() -> AABB:
+	return global_transform * get_aabb()

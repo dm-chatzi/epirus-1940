@@ -5,6 +5,10 @@
 [ext_resource type="PackedScene" path="res://scenes/camera_rig.tscn" id="3_rig"]
 [ext_resource type="PackedScene" path="res://scenes/selection.tscn" id="4_selection"]
 [ext_resource type="Script" path="res://scripts/ground.gd" id="5_ground"]
+[ext_resource type="Script" path="res://scripts/command_dispatcher.gd" id="6_dispatcher"]
+[ext_resource type="Script" path="res://scripts/move_confirmation.gd" id="7_confirmation"]
+[ext_resource type="PackedScene" path="res://scenes/move_marker.tscn" id="8_marker"]
+[ext_resource type="PackedScene" path="res://scenes/route_overlay.tscn" id="9_routes"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -21,10 +25,10 @@ glow_enabled = true
 [sub_resource type="PlaneMesh" id="PlaneMesh_sgp6g"]
 size = Vector2(100, 100)
 
-[node name="Main" type="Node3D" unique_id=61325145 node_paths=PackedStringArray("selection", "ground")]
+[node name="Main" type="Node3D" unique_id=61325145 node_paths=PackedStringArray("selection", "commands")]
 script = ExtResource("1_main")
 selection = NodePath("Selection")
-ground = NodePath("Ground")
+commands = NodePath("CommandDispatcher")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=122735826]
 environment = SubResource("Environment_0wfyh")
@@ -41,6 +45,18 @@ script = ExtResource("5_ground")
 ground = NodePath("../Ground")
 
 [node name="Selection" parent="." instance=ExtResource("4_selection")]
+
+[node name="CommandDispatcher" type="Node" parent="." node_paths=PackedStringArray("ground")]
+script = ExtResource("6_dispatcher")
+ground = NodePath("../Ground")
+
+[node name="MoveConfirmation" type="Node3D" parent="." node_paths=PackedStringArray("commands")]
+script = ExtResource("7_confirmation")
+commands = NodePath("../CommandDispatcher")
+marker_scene = ExtResource("8_marker")
+
+[node name="RouteOverlay" parent="." node_paths=PackedStringArray("selection") instance=ExtResource("9_routes")]
+selection = NodePath("../Selection")
 
 [node name="Units" type="Node3D" parent="."]
 

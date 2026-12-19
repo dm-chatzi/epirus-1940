@@ -4,6 +4,8 @@
 [ext_resource type="Script" path="res://scripts/selectable.gd" id="2_selectable"]
 [ext_resource type="Script" path="res://scripts/selection_ring.gd" id="3_ring"]
 [ext_resource type="Shader" path="res://shaders/selection_ring.gdshader" id="4_ring_shader"]
+[ext_resource type="Script" path="res://scripts/mover.gd" id="5_mover"]
+[ext_resource type="Script" path="res://scripts/order_queue.gd" id="6_queue"]
 
 [sub_resource type="StandardMaterial3D" id="Mat_uniform"]
 albedo_color = Color(0.42, 0.45, 0.3, 1)
@@ -34,6 +36,14 @@ visible = false
 cast_shadow = 0
 mesh = SubResource("PlaneMesh_ring")
 script = ExtResource("3_ring")
+
+[node name="Mover" type="Node" parent="." node_paths=PackedStringArray("entity")]
+script = ExtResource("5_mover")
+entity = NodePath("..")
+
+[node name="OrderQueue" type="Node" parent="." node_paths=PackedStringArray("mover")]
+script = ExtResource("6_queue")
+mover = NodePath("../Mover")
 
 [connection signal="selected_changed" from="Selectable" to="SelectionRing" method="set_selected"]
 [connection signal="preview_changed" from="Selectable" to="SelectionRing" method="set_preview"]
