@@ -39,7 +39,7 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run all six (they can run at the same time;
+Automated tests, run all seven (they can run at the same time;
 synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
@@ -48,13 +48,15 @@ synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
     <same exe> --headless --path . --script res://tests/test_environment.gd
     <same exe> --headless --path . --script res://tests/test_navigation.gd
     <same exe> --headless --path . --script res://tests/test_path_following.gd
+    <same exe> --headless --path . --script res://tests/test_route_overlay.gd
 
 Shared helpers are in tests/test_base.gd and tests/navigation_geometry.gd.
 
 They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
 check or an unexpected engine error/warning. Expected and announced: one warning about a missing Camera3D
 (selection tests) and one error about an unknown command (command tests). test_path_following prints an
-EXAMPLE and a NOTE line (a real detour, its frame count): informational, not failures.
+EXAMPLE and a NOTE line (a real detour, its frame count), and test_route_overlay prints a table of the checked
+states: informational, not failures.
 
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100, scripts/ground.gd),
@@ -101,11 +103,13 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   squad), each with its planned path. Must be a direct child of the entity; find it with
   OrderQueue.find_for(entity). replace_orders(order, path) and append_order(order, path) take a path
   from the dispatcher only. orders_changed = any change; order_completed = arrived at the end of an
-  order, never for cancelled or replaced orders.
+  order, never for cancelled or replaced orders. route_advanced = the active order's unit passed a corner
+  (no order event). get_remaining_routes() = copies of what is still to walk, for the overlay only.
 - scripts/mover.gd: component, walks one path (follow()) in _process(). Owns only the progress; the
   queue is its only user. Arrival comes only from advance(), at most one per step, after the path's
-  last point. Corners inside one order are passed in the same step. move_to() is one straight segment,
-  for tests only.
+  last point. Corners inside one order are passed in the same step; a step that passes corners emits
+  corner_passed once. get_remaining_path() = the unit's position, then the corners ahead. move_to() is
+  one straight segment, for tests only.
 - scripts/navigation/move_planner.gd: MovePlanner, scene-local component that resolves a leg on the
   navigation region (see "Navigation lab"). Returns a LegResult (scripts/navigation/leg_result.gd):
   EXACT, ADJUSTED (nearest reachable point) or REJECTED, with the verified path. Geometry of the candidate
@@ -115,15 +119,20 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
 - Visuals only read gameplay state: scripts/move_confirmation.gd spawns one scenes/move_marker.tscn per
   accepted move; scenes/route_overlay.tscn draws the routes of the selected, moving units
   (MultiMesh quads and shaders). Tune them in those two scenes.
+- Routes (M04.4) are the remaining planned paths of the selected, moving units: from the unit's own
+  position through its next corner and the rest of its order, then every pending order's path. One mark
+  per ordered destination (the effective point), a diamond for intermediate and a ring for final; automatic
+  corners get no mark. The overlay never queries navigation; it lays out again only on order, selection or
+  corner changes (at most once a frame), and otherwise moves only each unit's first piece.
 - Routes have two looks with the same geometry: passive (subtle, default) and emphasized (while Shift
   is held). scripts/route_overlay.gd blends them with one number, the emphasis, through shader
   parameters only. Turn off `show_passive_routes` to show routes only with Shift. It processes only
-  while a selected unit is moving or the emphasis is changing.
+  while a selected unit is moving or the look is changing. Details and limits: docs/NAVIGATION.md.
 - Debug output: `debug_logging` on CommandDispatcher (prints every leg: requested, origin, effective, distance,
   outcome, queries), and on OrderQueue in unit.tscn (all units). Off by default.
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
 
-## Navigation lab (M04.3: blocked clicks go to the nearest reachable point; F5 stays straight)
+## Navigation lab (M04.3: blocked clicks go to the nearest reachable point; M04.4: routes follow the paths; F5 stays straight)
 - scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D,
   a NavigationProvider and a MovePlanner. The lab gives the battlefield's CommandDispatcher the planner in
   _ready(). The obstacles are data in scripts/navigation/navigation_lab_layout.gd; the bake is built from
@@ -136,10 +145,10 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   measured cases: docs/NAVIGATION.md. Constants and reasons: scripts/navigation/move_planner.gd.
 - Clearance: scripts/navigation/navigation_profile.gd (capsule 0.5 m, agent radius 0.75 m). Bake with
   carve = false: the holes are eroded like the map edge. Details and measurements: docs/NAVIGATION.md.
-- Route lines in the lab still join the destinations with straight lines (intent only) until M04.4.
 - Test suites: tests/test_navigation.gd (real NavigationServer3D queries, bounded waits, a fixture table
-  printed at the end) and tests/test_path_following.gd (planning, movement, rejections, lab input).
-  Geometry helper: tests/navigation_geometry.gd.
+  printed at the end), tests/test_path_following.gd (planning, movement, rejections, lab input) and
+  tests/test_route_overlay.gd (what the overlay hands to the GPU, against the accepted plans, walked by
+  hand on a fixed clock; prints a table). Geometry helper: tests/navigation_geometry.gd.
 
 ## Winter ground (visual only)
 - materials/environment/winter_ground.tres on Ground's `Material Override`. Clear that property to get the
@@ -162,8 +171,9 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   would need projection from the side, and the clearing around the map centre a painted mask.
 - Measured on the RX 6800 XT, 1920x1080: 0.12 to 0.24 ms more GPU time than the plain ground.
 - Headless runs do not compile shaders for the GPU: after a shader change, look at the game.
-- Known, deferred (M03.2G): the passive route lines (dark green, 35%) are almost invisible on this ground;
-  tune them in scenes/route_overlay.tscn. Puddles look like grey strips from above (puddle_color).
+- Known, deferred (M03.2G): the passive route lines (dark green) are still faint over dark mud and snow.
+  M04.4 raised their opacity to 0.6 (scenes/route_overlay.tscn, was 0.35); a clear passive look needs a
+  colour or outline decision. Puddles look like grey strips from above (puddle_color).
 
 ## Lighting (visual only)
 - Status: visually approved by the project owner (M03.2B). Further visual work is deferred: see the
@@ -240,8 +250,8 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Next milestone
-- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab), M04.2 (path following in the lab) and
-  M04.3 (nearest reachable destinations) are done. Next is M04.4: routed route lines drawn on the real
-  paths (the lab notice says the lines are still straight). Decisions and measurements: docs/NAVIGATION.md.
-  Deferred visual work (vegetation, mountains, weather, puddles, route readability): docs/PROJECT_STATUS.md,
-  "after v0.1" list.
+- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab), M04.2 (path following in the lab),
+  M04.3 (nearest reachable destinations) and M04.4 (route lines on the planned paths) are done. M04.4 is
+  approved by the owner after its visual review. Next: a real-terrain compatibility check (Terrain3D with Godot 4.8),
+  see docs/PROJECT_STATUS.md. Decisions and measurements: docs/NAVIGATION.md. Deferred visual work
+  (vegetation, mountains, weather, puddles, route readability): docs/PROJECT_STATUS.md, "after v0.1" list.

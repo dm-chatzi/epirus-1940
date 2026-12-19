@@ -2,6 +2,78 @@
 
 Durable decisions and measurements for the navigation work. Status of each stage: `docs/PROJECT_STATUS.md`.
 
+## M04.4: route lines on the planned paths (display only)
+
+**What is drawn.** For each selected unit that is moving: its remaining route, from where it stands now,
+through its next corner and the rest of its active order, then every accepted pending order's path.
+Nothing else: no second pathfinder, no query, no straight chord.
+
+**Marks.** One per ordered destination, at the point where that order really ends (the effective point
+of a corrected click). A diamond for an intermediate destination, a ring with a centre for a unit's final
+one. Automatic corners get no mark, so a bend is not a waypoint. Co-located symbols: the final ring wins over
+the diamond; the active destination changes colour and size only. Marks within 5 cm of each other are one
+mark (several units given one click end up about 1 cm apart, the server's snapping).
+
+**Shared pieces.** Pieces that several units share, identical to 1 mm, are drawn once. Never merged by
+destination alone: two units on opposite sides of a wall keep their own routes and share one ring.
+
+**Data flow (owners unchanged).**
+- `Mover.corner_passed`: one signal per step that passes corners and walks on. The arrival step emits
+  `arrived` only. `Mover.get_remaining_path()` gives the unit's position and the corners still ahead.
+- `OrderQueue.route_advanced` relays it. It is not `orders_changed` and not `order_completed`: a passed
+  corner is no order event.
+- `OrderQueue.get_remaining_routes()` returns copies of the remaining routes, one per order. The overlay
+  reads it only when it lays out again, never per frame.
+
+**Cost.** Changes of orders, the selection or a corner mark the overlay for a layout. A layout runs at most
+once per frame, after all units have moved (overlay priority 100; the Mover runs at the default priority).
+Frames without a layout update only the first piece of each moving unit. Shift, the passive toggle, the
+selection preview and the camera cause no layout and no path query.
+
+**Look.** The passive look is `passive_opacity` 0.6 in `scenes/route_overlay.tscn` (was 0.35). The same
+geometry; only the shader values change. Passive routes are still faint over dark mud and snow (M03.2G is
+not closed). The emphasized look is unchanged.
+
+**Measured (headless, `tests/test_route_overlay.gd`, the table the test prints)**
+
+| Checked state | Planned pieces | Drawn pieces | Planned marks | Drawn marks | Closest to a solid |
+|---|---|---|---|---|---|
+| Detour, start | 10 | 10 | 1 | 1 | 0.71 m |
+| One bend passed (A still active) | 9 | 9 | 1 | 1 | 0.71 m |
+| Large advance across several bends | 2 | 2 | 1 | 1 | 2.41 m |
+| Replaced at a bend | 4 | 4 | 1 | 1 | 6.44 m |
+| Chain: loop, repeated goal, corrected click | 17 | 17 | 5 | 5 | 0.75 m |
+| One intent from both sides of the wall | 14 | 14 | 1 | 1 | 0.71 m |
+| Group: inside reaches the click, outside stops at the face | 6 | 6 | 2 | 2 | 0.75 m |
+| Box drag, unit freed during it | 10 / 5 | 10 / 5 | 1 | 1 | 8.57 m |
+| Reselected after walking unselected | 5 | 5 | 1 | 1 | 6.58 m |
+
+"Planned" comes from the accepted plans (`OrderQueue.get_planned_paths()`) and the unit positions; "drawn"
+from the inputs the overlay hands to its MultiMeshes. They are compared piece by piece (XZ, 1 cm). The
+closest distance is to any solid of the lab, against the 0.5 m capsule radius.
+
+**Screenshots (RX 6800 XT, Forward+ D3D12, same camera, same frozen units).** Taken outside the repository
+and not committed: before and after the passive opacity change. Checked:
+the detour around the wall's far end, the 3-order chain with the corrected courtyard click, the shared
+destination from both sides, and a far zoom over snow and dark ground. Emphasized routes read clearly; the
+passive look still needs the owner's judgement.
+
+**Limits (M04.4)**
+- A piece starts its dashes at its own end: the dash rhythm restarts at each corner. Corners are plain
+  bends without a join, so the outside of a sharp corner has a notch of half the line width (4 to 6 cm).
+- Look values are read when the look changes (passive toggle, Shift transition) or at start. A value
+  edited in the editor while the game runs takes effect at the next such change.
+- Headless runs cannot read a MultiMesh back (the dummy renderer stores nothing), so the tests check the
+  CPU-side inputs. The GPU result is checked only by the screenshots above.
+- No formations: units ordered to one point still stack their own pieces; marks merge.
+
+**Files**
+- `scripts/mover.gd`: `corner_passed`, `get_remaining_path()`.
+- `scripts/order_queue.gd`: `route_advanced`, `get_remaining_routes()`.
+- `scripts/route_overlay.gd`: the layout, the first-piece update, the marks and their merge.
+- `scenes/route_overlay.tscn`, `scenes/main.tscn`: `passive_opacity`; the `ground` reference.
+- `tests/test_route_overlay.gd`: the M04.4 suite (277 checks).
+
 ## M04.3: nearest reachable destinations (lab and planner; F5 stays straight)
 
 **Policy.** Per recipient, from its own origin, measured in XZ from the click:
@@ -76,7 +148,7 @@ the raw partial path (not accepted), one click with two islands, and repeatabili
   skipped candidate that ties with the answer would not show in the result; that is the residual risk.
 - The map is static: no rebake and no execution-time invalidation. A future rebake must clear the cache and
   invalidate queued plans (M04 scope excludes it).
-- Route lines still join the destinations with straight lines until M04.4.
+- Route lines: resolved in M04.4 (they follow the planned paths).
 - No unit-specific passability, no formations, no local avoidance, no squads.
 
 **Files**
@@ -137,8 +209,7 @@ the mover reports arrival. Nothing else queries the server: not per frame, per r
 
 **Limits (M04.2), resolved later**
 - Resolved in M04.3: blocked destinations go to the nearest physically reachable point for each origin.
-- Route lines are still straight chords between destinations (intent, not the path). M04.4 draws the
-  routed paths. The lab's notice says so.
+- Route lines: resolved in M04.4 (they follow the planned paths, not straight chords).
 - F5 (main.tscn) still moves in straight lines by design; it has no walls. The game's real move path
   comes with its navigation region later.
 - Units overlap and do not avoid each other (no local avoidance, no formations, no squads).
@@ -207,7 +278,7 @@ reason as text, for diagnostics. A timeout fails the test; it does not hang.
 
 ### Limits (M04.1)
 - No dynamic rebake, no destructible objects, no formations, no local avoidance, no RVO.
-- Units moved along these paths from M04.2 on (see above). Route lines are still straight.
+- Units moved along these paths from M04.2 on (see above). Route lines follow the paths from M04.4 on.
 - One clearance profile (infantry). Unit-specific passability is undecided.
 - Visual review was done by the project owner for M04.1: navmesh, obstacle exclusion, isolated courtyard,
   wide passage and blocked narrow passage all looked correct.

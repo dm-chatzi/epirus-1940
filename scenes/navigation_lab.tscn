@@ -39,4 +39,4 @@ offset_right = 640.0
 offset_bottom = 84.0
 text = "NAVIGATION LAB: moves follow navigation paths around the obstacles.
 A click inside an obstacle goes to the nearest point the unit can reach.
-Route lines still join the destinations with straight lines (intent only) until M04.4."
+Route lines follow the planned paths; a mark is drawn at each ordered destination."

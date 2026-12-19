@@ -30,6 +30,7 @@ top_level = true
 script = ExtResource("1_overlay")
 legs = NodePath("Legs")
 markers = NodePath("Waypoints")
+passive_opacity = 0.6
 
 [node name="Legs" type="MultiMeshInstance3D" parent="."]
 material_override = SubResource("Mat_line")

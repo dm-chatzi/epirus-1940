@@ -15,6 +15,11 @@ extends Node
 ## follow(), or when a new path replaces the old one.
 signal arrived
 
+## Emitted when one advance() passed one or more corners and the walk goes on (the path's last
+## point is not reached in that step). The remaining route got shorter; no order was completed,
+## so OrderQueue does not report it as one. A step that reaches the end emits arrived instead.
+signal corner_passed
+
 ## The object that is moved.
 @export var entity: Node3D
 ## Will move to a balance Resource later.
@@ -84,6 +89,16 @@ func get_destination() -> Vector3:
 	return _path[-1]
 
 
+## The ground points still to walk: where the entity stands now, then the corners and the end
+## of the active path. Empty when not moving. A copy: changing it changes nothing.
+func get_remaining_path() -> PackedVector3Array:
+	if not _moving:
+		return PackedVector3Array()
+	var remaining := PackedVector3Array([entity.global_position])
+	remaining.append_array(_path.slice(_next))
+	return remaining
+
+
 ## move_speed with the developer multiplier applied. Read again on every step, so a
 ## change also affects a unit that is already moving.
 func get_effective_speed() -> float:
@@ -100,6 +115,7 @@ func advance(delta: float) -> void:
 		return
 
 	var budget: float = get_effective_speed() * delta
+	var passed_corner: bool = false
 	while _next < _path.size():
 		var target: Vector3 = _path[_next]
 		var here: Vector3 = entity.global_position
@@ -111,6 +127,8 @@ func advance(delta: float) -> void:
 			budget -= distance
 			entity.global_position = target
 			_next += 1
+			# The last point is an arrival, not a corner: it is reported below, by arrived.
+			passed_corner = _next < _path.size()
 			continue
 
 		# The budget ends before the corner, so distance > budget >= 0: no zero division.
@@ -119,6 +137,9 @@ func advance(delta: float) -> void:
 			here.x + direction.x * budget, target.y, here.z + direction.z * budget
 		)
 		entity.look_at(entity.global_position + direction, Vector3.UP)
+		# Once per step, however many corners the step passed.
+		if passed_corner:
+			corner_passed.emit()
 		return
 
 	# Every point is reached. Stop before the signal: a listener may start a new path.

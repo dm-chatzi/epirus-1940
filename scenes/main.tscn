@@ -42,8 +42,9 @@ script = ExtResource("7_confirmation")
 commands = NodePath("../CommandDispatcher")
 marker_scene = ExtResource("8_marker")
 
-[node name="RouteOverlay" parent="." node_paths=PackedStringArray("selection") instance=ExtResource("9_routes")]
+[node name="RouteOverlay" parent="." node_paths=PackedStringArray("selection", "ground") instance=ExtResource("9_routes")]
 selection = NodePath("../Selection")
+ground = NodePath("../Ground")
 
 [node name="DeveloperTools" parent="." instance=ExtResource("10_devtools")]
 

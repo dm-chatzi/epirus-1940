@@ -19,6 +19,10 @@ extends Node
 signal orders_changed
 ## An order was carried out to the end. Not emitted for cancelled or replaced orders.
 signal order_completed(order: MoveCommand)
+## The active order's remaining route got shorter because its unit passed a corner. No order
+## was completed or changed: orders_changed and order_completed are not emitted. Routes (the
+## overlay) listen to this to refresh what is still ahead.
+signal route_advanced
 
 
 ## One accepted order and the path planned for it. Values are given at creation only.
@@ -65,6 +69,7 @@ func _ready() -> void:
 		push_error("OrderQueue '%s' has no mover assigned; it cannot take orders." % get_path())
 		return
 	mover.arrived.connect(_on_mover_arrived)
+	mover.corner_passed.connect(_on_mover_corner_passed)
 
 
 ## Drops all orders and starts this one now, along `path` (planned by the dispatcher).
@@ -132,6 +137,19 @@ func get_planned_paths() -> Array[PackedVector3Array]:
 	return paths
 
 
+## The route still to walk, one polyline per order, active first. The active one starts where
+## the unit stands now (Mover.get_remaining_path()); each pending one is its planned path. Empty
+## when idle. Copies; read-only. Built on demand, never per frame.
+func get_remaining_routes() -> Array[PackedVector3Array]:
+	var routes: Array[PackedVector3Array] = []
+	if is_idle():
+		return routes
+	routes.append(mover.get_remaining_path())
+	for index: int in range(1, _orders.size()):
+		routes.append(_orders[index].get_path())
+	return routes
+
+
 ## Where the last accepted order ends: where an APPEND has to start. Idle: where the
 ## entity stands now.
 func get_last_end_point() -> Vector3:
@@ -162,6 +180,11 @@ func _on_mover_arrived() -> void:
 	# Only now, with the next order running: a listener may change the orders again.
 	order_completed.emit(completed.get_command())
 	orders_changed.emit()
+
+
+## A corner is passed, not an order: only the route changed.
+func _on_mover_corner_passed() -> void:
+	route_advanced.emit()
 
 
 func _log(message: String) -> void:
