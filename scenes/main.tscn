@@ -11,18 +11,7 @@
 [ext_resource type="PackedScene" path="res://scenes/route_overlay.tscn" id="9_routes"]
 [ext_resource type="PackedScene" path="res://scenes/developer_tools.tscn" id="10_devtools"]
 [ext_resource type="Material" path="res://materials/environment/winter_ground.tres" id="11_winter"]
-
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
-sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
-ground_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
-
-[sub_resource type="Sky" id="Sky_o5qli"]
-sky_material = SubResource("ProceduralSkyMaterial_sgp6g")
-
-[sub_resource type="Environment" id="Environment_0wfyh"]
-background_mode = 2
-sky = SubResource("Sky_o5qli")
-glow_enabled = true
+[ext_resource type="PackedScene" path="res://scenes/lighting/winter_overcast.tscn" id="12_lighting"]
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_sgp6g"]
 size = Vector2(100, 100)
@@ -32,12 +21,7 @@ script = ExtResource("1_main")
 selection = NodePath("Selection")
 commands = NodePath("CommandDispatcher")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=122735826]
-environment = SubResource("Environment_0wfyh")
-
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=631202586]
-transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.49999997, 0.86602545, -0.50000006, 0.75, -0.43301266, 0, 0, 0)
-shadow_enabled = true
+[node name="Lighting" parent="." instance=ExtResource("12_lighting")]
 
 [node name="Ground" type="MeshInstance3D" parent="." unique_id=685901588]
 material_override = ExtResource("11_winter")

@@ -1,0 +1,23 @@
+[gd_resource type="Environment" format=3]
+
+[ext_resource type="Shader" path="res://shaders/environment/overcast_sky.gdshader" id="1_shader"]
+
+[sub_resource type="ShaderMaterial" id="Mat_overcast_sky"]
+shader = ExtResource("1_shader")
+
+[sub_resource type="Sky" id="Sky_overcast"]
+sky_material = SubResource("Mat_overcast_sky")
+process_mode = 1
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_overcast")
+ambient_light_source = 3
+reflected_light_source = 2
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.68, 0.71, 0.74, 1)
+fog_density = 1.0
+fog_sky_affect = 0.0
+fog_depth_begin = 45.0
+fog_depth_end = 240.0

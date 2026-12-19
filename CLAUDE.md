@@ -54,8 +54,8 @@ check or an unexpected engine error/warning. Expected and announced: one warning
 (selection tests) and one error about an unknown command (command tests).
 
 ## Current state (2026-12-19)
-- scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
-  (scripts/ground.gd), one CameraRig, one Selection, 10 units under Units, plus
+- scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100, scripts/ground.gd),
+  one Lighting (see "Lighting" below), one CameraRig, one Selection, 10 units under Units, plus
   CommandDispatcher, MoveConfirmation, RouteOverlay and DeveloperTools. Script: scripts/main.gd.
 - scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
   ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
@@ -125,8 +125,29 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   would need projection from the side, and the clearing around the map centre a painted mask.
 - Measured on the RX 6800 XT, 1920x1080: 0.12 to 0.24 ms more GPU time than the plain ground.
 - Headless runs do not compile shaders for the GPU: after a shader change, look at the game.
-- Known: the passive route lines (dark green, 35%) are almost invisible on this ground; tune them in
-  scenes/route_overlay.tscn.
+- Known, deferred (M03.2G): the passive route lines (dark green, 35%) are almost invisible on this ground;
+  tune them in scenes/route_overlay.tscn. Puddles look like grey strips from above (puddle_color).
+
+## Lighting (visual only)
+- Status: visually approved by the project owner (M03.2B). Further visual work is deferred: see the
+  "after v0.1" list in docs/PROJECT_STATUS.md.
+- The Lighting node of main.tscn is the whole look: one scene with a WorldEnvironment and a DirectionalLight3D.
+  Active: scenes/lighting/winter_overcast.tscn. Previous look (before M03.2B): scenes/lighting/test_sun.tscn.
+- To go back completely: delete the Lighting node, drag test_sun.tscn onto Main, name it Lighting, save. One test
+  ("the overcast lighting is active") then fails on purpose. Never have both: only one WorldEnvironment counts.
+- Each look has its own environment in resources/environment/ (winter_overcast_environment.tres,
+  test_sun_environment.tres), sky included. They share nothing.
+- Controls. In winter_overcast_environment.tres: Sky > Sky Material > Shader Parameters > `fill_light` (soft light
+  and reflections), Tonemap > Exposure, Fog > Depth Begin / Depth End (or Enabled, to turn off only the fog).
+  In winter_overcast.tscn > DirectionalLight3D: Energy, Shadow > Blur (softness), Specular, rotation.
+- Ambient Light > Energy does nothing here: Godot ignores it when all ambient light comes from the sky.
+- shaders/environment/overcast_sky.gdshader: static (no TIME), so the sky's light is computed once. Below the
+  horizon the camera sees mist, but lighting and reflections get a darker ground colour.
+- The sun is weak and has low Specular on purpose: its glow is already in the sky, and more makes white spots on puddles.
+- Tried and rejected, with the same view and light: volumetric fog (pale map centre at 60 m, +0.06 ms), SSAO
+  (hardly visible, +0.2 to 0.4 ms), Angular Distance (noise on the units, +0.2 to 0.5 ms), Filmic and AgX (greyer snow).
+- Measured on the RX 6800 XT, 1920x1080: 0.34 to 0.55 ms GPU for the whole view, 0.16 ms less than the previous look.
+- Weather later: change these same values from one owner; do not add a second environment or sun.
 
 ## Developer tools (debug builds only)
 - F3 (InputMap action debug_cycle_move_speed) cycles unit movement speed x1 > x2 > x3 > x5 > x1. No
@@ -181,5 +202,7 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   select the whole squad. Until squads exist, each capsule stands for one selectable entity. The
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
-## Possible next steps
-- Movement along navigation paths (NavigationServer), replacing the inside of Mover.
+## Next milestone
+- Milestone 04, Navigation & Pathfinding: movement along navigation paths (NavigationServer), replacing
+  the inside of Mover. Deferred visual work (vegetation, mountains, weather, puddles, route readability):
+  docs/PROJECT_STATUS.md, "after v0.1" list.

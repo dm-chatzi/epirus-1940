@@ -1,8 +1,9 @@
 extends "res://tests/test_base.gd"
-## Automated tests for the winter ground: resources, parameters and unchanged gameplay ground.
+## Automated tests for the winter ground and the lighting: resources, parameters, wiring and
+## unchanged gameplay ground.
 ## Run: <godot console exe> --headless --path . --script res://tests/test_environment.gd
 ##
-## Headless Godot does not compile shaders for a GPU: how the ground looks needs human eyes.
+## Headless Godot does not compile shaders for a GPU: how it all looks needs human eyes.
 
 const MATERIAL_PATH: String = "res://materials/environment/winter_ground.tres"
 const LAYERS: Array[String] = ["dry_grass", "meadow", "soil", "mud", "gravel", "snow"]
@@ -10,6 +11,8 @@ const LAYERS: Array[String] = ["dry_grass", "meadow", "soil", "mud", "gravel", "
 const WEATHER: Dictionary[String, float] = {
 	"snow_coverage": 0.3, "ground_wetness": 0.65, "mud_amount": 0.4,
 }
+const OVERCAST_PATH: String = "res://scenes/lighting/winter_overcast.tscn"
+const PREVIOUS_PATH: String = "res://scenes/lighting/test_sun.tscn"
 
 
 func _run() -> void:
@@ -21,6 +24,7 @@ func _run() -> void:
 	_test_road(material)
 	await _load_main()
 	await _test_ground(material)
+	await _test_lighting()
 
 
 func _test_parameters(material: ShaderMaterial) -> void:
@@ -106,3 +110,35 @@ func _test_ground(material: ShaderMaterial) -> void:
 			await _frame()
 			_check(material.get_shader_parameter(parameter) == extreme, "%s takes %s" % [parameter, extreme])
 		material.set_shader_parameter(parameter, before)
+
+
+## The look is one scene, so replacing the Lighting node must be all it takes to change it.
+func _test_lighting() -> void:
+	_check(_main.get_node("Lighting").scene_file_path == OVERCAST_PATH, "the overcast lighting is active")
+	var overcast: Environment = _check_lighting("overcast")
+	var sky_material := overcast.sky.sky_material as ShaderMaterial
+	_check(sky_material != null and sky_material.shader != null, "the overcast sky has its shader")
+	var code: String = RegEx.create_from_string("//.*").sub(sky_material.shader.code, "", true)
+	_check(not code.contains("TIME"), "the sky is static, so its light is computed only once")
+
+	_main.get_node("Lighting").free()
+	var previous: Node = (load(PREVIOUS_PATH) as PackedScene).instantiate()
+	_main.add_child(previous)
+	await _frame()
+	var environment: Environment = _check_lighting("previous")
+	_check(environment != overcast, "each look has its own environment")
+	_check(environment.sky != overcast.sky, "each look has its own sky")
+	_check(environment.sky.sky_material != sky_material, "each look has its own sky material")
+
+
+## Checks that exactly one complete lighting setup is in the scene, and returns its environment.
+func _check_lighting(label: String) -> Environment:
+	var environments: Array[Node] = _main.find_children("*", "WorldEnvironment", true, false)
+	var lights: Array[Node] = _main.find_children("*", "DirectionalLight3D", true, false)
+	_check(environments.size() == 1, label + ": one WorldEnvironment")
+	_check(lights.size() == 1, label + ": one sun")
+	_check((lights[0] as DirectionalLight3D).shadow_enabled, label + ": the sun casts shadows")
+	var environment: Environment = (environments[0] as WorldEnvironment).environment
+	_check(_main.get_world_3d().environment == environment, label + ": its environment is in use")
+	_check(environment.sky != null, label + ": it has a sky")
+	return environment

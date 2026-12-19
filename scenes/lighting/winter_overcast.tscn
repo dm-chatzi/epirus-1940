@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Environment" path="res://resources/environment/winter_overcast_environment.tres" id="1_environment"]
+
+[node name="Lighting" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("1_environment")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.164399, -0.661556, 0.731653, 0, 0.741745, 0.670682, -0.986394, -0.110259, 0.121942, 0, 0, 0)
+light_energy = 0.8
+light_specular = 0.2
+shadow_enabled = true
+shadow_blur = 2.0
