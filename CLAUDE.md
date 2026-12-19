@@ -39,25 +39,32 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Selection tests (state, plus synthetic mouse/keyboard input on the real main scene; exit code 1 on failure):
+Tests for selection and move orders (state, plus synthetic mouse/keyboard input on the real main scene):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
 
+They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
+check or an unexpected engine error/warning. One warning about a missing Camera3D is expected and announced.
+
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
-  one CameraRig, one Selection, 10 units under Units. Script: scripts/main.gd.
+  (scripts/ground.gd), one CameraRig, one Selection, 10 units under Units. Script: scripts/main.gd.
 - scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
   ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
   Controls: wheel / PageUp / PageDown zoom; middle-drag, arrow keys (WASD too) and
   screen-edge mouse pan; Alt + mouse rotates (left/right) and tilts (up/down); Backspace
   resets tilt, double Backspace also resets rotation and zoom; Home flies back to the
-  start position. Tilt gets steeper when zoomed out. Clamped to the 100x100 ground.
+  start position. Tilt gets steeper when zoomed out. Clamped to its `ground`.
   All speeds and limits are @export vars at the top of the script.
+- scripts/ground.gd: Ground, the only source of the map boundaries, derived from its mesh.
+  The camera uses clamp_point(), move orders use contains_point(). Real terrain will
+  replace it, together with the flat y = 0 ray in main.gd.
 - scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1,
   a Selectable component and a SelectionRing.
 - scripts/unit.gd: class Unit, move_to(target) walks in a straight line at 3 m/s.
 - scripts/main.gd: right-click -> ray from the active camera hits the y = 0 plane ->
-  _issue_move_order() calls move_to() on the selected units. Temporary: this function is
+  _issue_move_order() calls move_to() on the selected units. Destinations outside the Ground
+  are ignored (not clamped), and existing orders continue. Temporary: this function is
   the single place to replace with MoveCommand. No commands or navigation yet.
 
 ## Selection system
@@ -78,6 +85,8 @@ Selection tests (state, plus synthetic mouse/keyboard input on the real main sce
 - Controls: left click selects, drag selects a box, Shift + click toggles, Shift + drag adds,
   Escape cancels a drag or else clears. Shift is read at mouse release;
   the preview follows Shift live.
+- Right-click ownership: an active selection gesture (pending click or box) and a camera drag (Alt or
+  middle button) consume right clicks, so main.gd never sees them. New mouse gestures should do the same.
 - To make an entity selectable: add a Selectable child at its visual centre, set `entity`, and
   connect `selected_changed` to set_selected() and `preview_changed` to set_preview() of a
   SelectionRing (see scenes/unit.tscn).

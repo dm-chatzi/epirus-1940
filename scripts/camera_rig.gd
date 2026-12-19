@@ -14,6 +14,9 @@ extends Node3D
 ##   Backspace ................... reset tilt
 ##   Backspace twice ............. reset rotation, tilt and zoom
 ##   Home ........................ fly back to the starting position
+##
+## While Alt or the middle button is held, the camera owns the mouse: it consumes
+## right clicks, so they cannot become orders.
 
 # --- Tuning (all numbers live here) ---
 @export_group("Pan")
@@ -54,9 +57,8 @@ extends Node3D
 @export_range(10.0, 89.0) var pitch_far_deg: float = 70.0
 
 @export_group("Bounds")
-## The look-at point may not leave +/- this many metres around the origin.
-## The ground is 100 x 100, so 50 keeps the view centre on the ground.
-@export var map_half_size: float = 50.0
+## The look-at point stays on this ground.
+@export var ground: Ground
 
 var _target_yaw: float = 0.0
 var _target_distance: float = 25.0
@@ -72,6 +74,8 @@ var _last_backspace_ms: int = -100000
 
 
 func _ready() -> void:
+	if ground == null:
+		push_warning("CameraRig has no 'ground' assigned; the camera can leave the map.")
 	_home_position = position
 	_target_distance = clampf(zoom_start_distance, zoom_min_distance, zoom_max_distance)
 	_distance = _target_distance
@@ -100,7 +104,9 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button != null and button.pressed:
-		if button.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if button.button_index == MOUSE_BUTTON_RIGHT and _is_using_mouse(button):
+			get_viewport().set_input_as_handled()
+		elif button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom_by(zoom_step)
 		elif button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom_by(1.0 / zoom_step)
@@ -134,6 +140,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_BACKSPACE:
 			if not key.echo:
 				_on_backspace()
+
+
+## Alt is also checked on the event, because capture only starts on the next frame.
+func _is_using_mouse(event: InputEventMouse) -> bool:
+	return (
+		Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		or event.alt_pressed
+		or (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE) != 0
+	)
 
 
 func _on_backspace() -> void:
@@ -179,11 +194,12 @@ func _pan(delta: float) -> void:
 	_move((basis.x * input.x + basis.z * input.y) * pan_speed * _distance * delta)
 
 
-## Move the look-at point on the ground, staying inside the map.
+## Move the look-at point, staying on the ground.
 func _move(offset: Vector3) -> void:
 	_returning_home = false # the player took over
-	position.x = clampf(position.x + offset.x, -map_half_size, map_half_size)
-	position.z = clampf(position.z + offset.z, -map_half_size, map_half_size)
+	position += offset
+	if ground != null:
+		position = ground.clamp_point(position)
 
 
 ## Direction the mouse pushes at the window edge, or zero.

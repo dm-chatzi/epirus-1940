@@ -13,6 +13,7 @@ extends Node
 ##   - A gesture starts in _unhandled_input(), so a press on UI never starts one.
 ##   - While a gesture is active it listens in _input(), before the UI, so a
 ##     control under the cursor cannot swallow the release.
+##   - An active gesture consumes right clicks, so they cannot become orders.
 ##   - Nothing is selected until release. Shift is read at release, for both
 ##     clicks and drags. During a drag, a preview shows what release would select.
 ##   - Escape, Alt (camera look), the middle button (camera pan), losing focus and
@@ -105,6 +106,8 @@ func _input(event: InputEvent) -> void:
 				_finish_gesture(button.position, button.shift_pressed)
 		elif button.button_index == MOUSE_BUTTON_MIDDLE and button.pressed:
 			_cancel_gesture("camera pan")
+		elif button.button_index == MOUSE_BUTTON_RIGHT:
+			get_viewport().set_input_as_handled()
 		return
 
 	var key := event as InputEventKey

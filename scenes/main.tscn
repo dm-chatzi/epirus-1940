@@ -4,6 +4,7 @@
 [ext_resource type="PackedScene" path="res://scenes/unit.tscn" id="2_unit"]
 [ext_resource type="PackedScene" path="res://scenes/camera_rig.tscn" id="3_rig"]
 [ext_resource type="PackedScene" path="res://scenes/selection.tscn" id="4_selection"]
+[ext_resource type="Script" path="res://scripts/ground.gd" id="5_ground"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -20,9 +21,10 @@ glow_enabled = true
 [sub_resource type="PlaneMesh" id="PlaneMesh_sgp6g"]
 size = Vector2(100, 100)
 
-[node name="Main" type="Node3D" unique_id=61325145 node_paths=PackedStringArray("selection")]
+[node name="Main" type="Node3D" unique_id=61325145 node_paths=PackedStringArray("selection", "ground")]
 script = ExtResource("1_main")
 selection = NodePath("Selection")
+ground = NodePath("Ground")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=122735826]
 environment = SubResource("Environment_0wfyh")
@@ -33,8 +35,10 @@ shadow_enabled = true
 
 [node name="Ground" type="MeshInstance3D" parent="." unique_id=685901588]
 mesh = SubResource("PlaneMesh_sgp6g")
+script = ExtResource("5_ground")
 
-[node name="CameraRig" parent="." instance=ExtResource("3_rig")]
+[node name="CameraRig" parent="." node_paths=PackedStringArray("ground") instance=ExtResource("3_rig")]
+ground = NodePath("../Ground")
 
 [node name="Selection" parent="." instance=ExtResource("4_selection")]
 

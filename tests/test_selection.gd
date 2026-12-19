@@ -1,10 +1,31 @@
 extends SceneTree
-## Automated tests for the selection system. Exit code is 1 if anything fails.
+## Automated tests for selection and for the move orders that depend on it.
+## Exit code is 1 if a check fails or the engine reports an unexpected error or warning.
 ## Run: <godot console exe> --headless --path . --script res://tests/test_selection.gd
 ##
 ## State tests use bare nodes. Input tests load the real main scene and push
 ## synthetic events through the viewport, so they cover the scene wiring too.
 
+## The tests click at screen positions, so they set their own viewport size instead
+## of depending on the window or on project.godot.
+const VIEWPORT_SIZE: Vector2i = Vector2i(1280, 720)
+
+
+## Records engine errors and warnings, which do not fail a run by themselves.
+class ErrorRecorder extends Logger:
+	var messages: Array[String] = []
+	var _mutex: Mutex = Mutex.new() # the engine may log from any thread
+
+	func _log_error(
+		_function: String, file: String, line: int, code: String, rationale: String,
+		_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]
+	) -> void:
+		_mutex.lock()
+		messages.append("%s (%s:%d)" % [rationale if rationale != "" else code, file, line])
+		_mutex.unlock()
+
+
+var _recorder: ErrorRecorder = ErrorRecorder.new()
 var _checks: int = 0
 var _failures: int = 0
 var _notifications: int = 0
@@ -17,7 +38,14 @@ var _box: SelectionBox
 
 
 func _initialize() -> void:
-	await process_frame
+	OS.add_logger(_recorder)
+	await _set_up_viewport()
+	if root.get_visible_rect().size != Vector2(VIEWPORT_SIZE):
+		printerr("Test viewport is %s, expected %s; stopping." % [
+			root.get_visible_rect().size, VIEWPORT_SIZE
+		])
+		quit(1)
+		return
 	await _test_state()
 	await _load_main()
 	await _test_clicks()
@@ -28,9 +56,27 @@ func _initialize() -> void:
 	await _test_preview_moving_world()
 	await _test_ui()
 	await _test_camera_angles()
+	await _test_orders_during_gestures()
+	await _test_map_boundaries()
+	await _test_missing_camera()
 	await _test_movement_and_removal()
+	_check(_recorder.messages.is_empty(), "no engine errors, got %s" % [_recorder.messages])
+	OS.remove_logger(_recorder)
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
+
+
+## Fixes the logical size, whatever the real window size is.
+func _set_up_viewport() -> void:
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	root.content_scale_size = VIEWPORT_SIZE
+	await process_frame
+	var corner := Control.new()
+	corner.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(corner)
+	_check(corner.size == Vector2(VIEWPORT_SIZE), "UI uses the test viewport size")
+	corner.free()
 
 
 # --- Selection state ---
@@ -355,6 +401,102 @@ func _test_camera_angles() -> void:
 	await process_frame
 
 
+func _test_orders_during_gestures() -> void:
+	_stop_units()
+	_click(_at(1))
+	var area: Rect2 = _rect_around([2, 3])
+	var ground_point: Vector2 = _empty_ground()
+
+	_press(_at(2))
+	_right_click(ground_point)
+	_check(not _is_moving(1), "no order during a pending click")
+	_release(_at(2))
+	_check_selected([2], "the pending click still completes")
+	_right_click(ground_point)
+	_check(_is_moving(2) and not _is_moving(1), "orders work after a completed click")
+	_stop_units()
+
+	_click(_at(1))
+	_start_drag(area)
+	_right_click(ground_point)
+	_check(not _is_moving(1), "no order during a box drag")
+	_check(_box.visible, "a right click does not end the drag")
+	_release(area.end)
+	_check_selected([2, 3], "the drag still completes")
+	_right_click(ground_point)
+	_check(_is_moving(2) and _is_moving(3), "orders work after a completed box")
+	_stop_units()
+
+	_start_drag(area)
+	_key(KEY_ESCAPE)
+	_right_click(ground_point)
+	_check(_is_moving(2) and _is_moving(3), "orders work after a cancelled drag")
+	_stop_units()
+
+	_push_button(ground_point, MOUSE_BUTTON_RIGHT, false, true, 0, true)
+	_check(not _is_moving(2), "no order while Alt rotates the camera")
+	_push_button(ground_point, MOUSE_BUTTON_RIGHT, false, true, MOUSE_BUTTON_MASK_MIDDLE)
+	_check(not _is_moving(2), "no order while the middle button pans")
+	_start_drag(area)
+	_press(area.end, MOUSE_BUTTON_MIDDLE)
+	_push_button(ground_point, MOUSE_BUTTON_RIGHT, false, true, MOUSE_BUTTON_MASK_MIDDLE)
+	_check(not _is_moving(2), "no order when a pan has cancelled the drag")
+	_right_click(ground_point)
+	_check(_is_moving(2), "orders work again after the camera lets go")
+	_stop_units()
+
+
+func _test_map_boundaries() -> void:
+	var ground: Ground = _main.get_node("Ground") as Ground
+	_click(_at(1))
+	for direction: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		_stop_units()
+		_rig.position = direction * 45.0
+		await _frame()
+		_right_click(_screen(direction * 48.0))
+		_check(_is_moving(1), "order inside the edge at %s" % direction)
+		var target: Vector3 = _target_of(1)
+		_check(target.distance_to(direction * 48.0) < 0.05, "destination is where clicked")
+		_right_click(_screen(direction * 52.0))
+		_check(
+			_is_moving(1) and _target_of(1) == target,
+			"order outside the edge at %s is ignored, the old one stays" % direction
+		)
+		_check(ground.contains_point(direction * 50.0), "the edge itself is inside")
+		_check(not ground.contains_point(direction * 50.01), "just past the edge is outside")
+
+		_rig.call("_move", direction * 100.0)
+		_check(_rig.position == direction * 50.0, "the camera stops at the same edge")
+	_check(ground.contains_point(Vector3(50, 0, -50)), "a corner is inside")
+
+	var mesh := ground.mesh as PlaneMesh
+	mesh.size = Vector2(60, 100)
+	_check(not ground.contains_point(Vector3(31, 0, 0)), "boundaries follow the ground mesh")
+	mesh.size = Vector2(100, 100)
+	_rig.position = Vector3.ZERO
+	_stop_units()
+	await _frame()
+
+
+func _test_missing_camera() -> void:
+	var camera: Camera3D = root.get_camera_3d()
+	var ground_point: Vector2 = _empty_ground()
+	camera.clear_current(false)
+	_check(root.get_camera_3d() == null, "the camera is off")
+	print("(One warning about a missing Camera3D is expected here.)")
+	_right_click(ground_point)
+	_check(not _is_moving(1), "no order without a camera")
+	_check(
+		_recorder.messages.size() == 1 and _recorder.messages[0].contains("no active Camera3D"),
+		"a missing camera gives one clear warning, got %s" % [_recorder.messages]
+	)
+	_recorder.messages.clear()
+	camera.make_current()
+	_right_click(ground_point)
+	_check(_is_moving(1), "orders work once the camera is back")
+	_stop_units()
+
+
 func _test_movement_and_removal() -> void:
 	_key(KEY_ESCAPE)
 	var start: Vector3 = _unit(1).global_position
@@ -416,8 +558,20 @@ func _frame() -> void:
 	await process_frame
 
 
+func _screen(world_position: Vector3) -> Vector2:
+	return root.get_camera_3d().unproject_position(world_position)
+
+
 func _empty_ground() -> Vector2:
-	return root.get_camera_3d().unproject_position(Vector3(1.5, 0, 6))
+	return _screen(Vector3(1.5, 0, 6))
+
+
+func _is_moving(number: int) -> bool:
+	return _unit(number).get("_moving")
+
+
+func _target_of(number: int) -> Vector3:
+	return _unit(number).get("_target")
 
 
 func _rect_around(numbers: Array[int]) -> Rect2:
@@ -430,6 +584,7 @@ func _rect_around(numbers: Array[int]) -> Rect2:
 func _stop_units() -> void:
 	for number: int in range(1, 11):
 		_unit(number).move_to(_unit(number).global_position)
+		_unit(number).set("_moving", false) # now, not on the next frame
 
 
 ## Jumps the camera straight to a pose, skipping its smoothing.
@@ -450,10 +605,20 @@ func _release(at: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool 
 	_push_button(at, button, shift, false)
 
 
-func _push_button(at: Vector2, button: MouseButton, shift: bool, pressed: bool) -> void:
+func _right_click(at: Vector2) -> void:
+	_press(at, MOUSE_BUTTON_RIGHT)
+	_release(at, MOUSE_BUTTON_RIGHT)
+
+
+## `held` is the mask of other buttons that are down at the same time.
+func _push_button(
+	at: Vector2, button: MouseButton, shift: bool, pressed: bool,
+	held: int = 0, alt: bool = false
+) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = button
-	event.button_mask = (1 << (button - 1)) if pressed else 0
+	event.button_mask = held | ((1 << (button - 1)) if pressed else 0)
+	event.alt_pressed = alt
 	event.position = at
 	event.shift_pressed = shift
 	event.pressed = pressed
