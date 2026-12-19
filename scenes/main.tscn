@@ -10,6 +10,7 @@
 [ext_resource type="PackedScene" path="res://scenes/move_marker.tscn" id="8_marker"]
 [ext_resource type="PackedScene" path="res://scenes/route_overlay.tscn" id="9_routes"]
 [ext_resource type="PackedScene" path="res://scenes/developer_tools.tscn" id="10_devtools"]
+[ext_resource type="Material" path="res://materials/environment/winter_ground.tres" id="11_winter"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -39,6 +40,7 @@ transform = Transform3D(-0.8660254, -0.43301278, 0.25, 0, 0.49999997, 0.86602545
 shadow_enabled = true
 
 [node name="Ground" type="MeshInstance3D" parent="." unique_id=685901588]
+material_override = ExtResource("11_winter")
 mesh = SubResource("PlaneMesh_sgp6g")
 script = ExtResource("5_ground")
 

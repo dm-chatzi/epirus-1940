@@ -1,0 +1,37 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/environment/winter_ground.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/dry_grass/dry_grass_albedo_height.png" id="2_dry_grass_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/dry_grass/dry_grass_normal_rough_ao.png" id="3_dry_grass_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/meadow/meadow_albedo_height.png" id="4_meadow_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/meadow/meadow_normal_rough_ao.png" id="5_meadow_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/soil/soil_albedo_height.png" id="6_soil_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/soil/soil_normal_rough_ao.png" id="7_soil_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/mud/mud_albedo_height.png" id="8_mud_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/mud/mud_normal_rough_ao.png" id="9_mud_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/gravel/gravel_albedo_height.png" id="10_gravel_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/gravel/gravel_normal_rough_ao.png" id="11_gravel_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/snow/snow_albedo_height.png" id="12_snow_color"]
+[ext_resource type="Texture2D" path="res://assets/environment/ground/snow/snow_normal_rough_ao.png" id="13_snow_surface"]
+[ext_resource type="Texture2D" path="res://assets/environment/masks/ground_noise.png" id="14_noise"]
+[ext_resource type="Texture2D" path="res://assets/environment/masks/rural_road_field.exr" id="15_road"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/mud_amount = 0.4
+shader_parameter/snow_coverage = 0.3
+shader_parameter/ground_wetness = 0.65
+shader_parameter/dry_grass_color = ExtResource("2_dry_grass_color")
+shader_parameter/dry_grass_surface = ExtResource("3_dry_grass_surface")
+shader_parameter/meadow_color = ExtResource("4_meadow_color")
+shader_parameter/meadow_surface = ExtResource("5_meadow_surface")
+shader_parameter/soil_color = ExtResource("6_soil_color")
+shader_parameter/soil_surface = ExtResource("7_soil_surface")
+shader_parameter/mud_color = ExtResource("8_mud_color")
+shader_parameter/mud_surface = ExtResource("9_mud_surface")
+shader_parameter/gravel_color = ExtResource("10_gravel_color")
+shader_parameter/gravel_surface = ExtResource("11_gravel_surface")
+shader_parameter/snow_color = ExtResource("12_snow_color")
+shader_parameter/snow_surface = ExtResource("13_snow_surface")
+shader_parameter/noise_map = ExtResource("14_noise")
+shader_parameter/road_field = ExtResource("15_road")
