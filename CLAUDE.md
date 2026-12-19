@@ -39,10 +39,12 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run both (synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
+Automated tests, run all three (they can run at the same time;
+synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
     <same exe> --headless --path . --script res://tests/test_commands.gd
+    <same exe> --headless --path . --script res://tests/test_developer_tools.gd
 
 Shared helpers are in tests/test_base.gd.
 
@@ -53,7 +55,7 @@ check or an unexpected engine error/warning. Expected and announced: one warning
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
   (scripts/ground.gd), one CameraRig, one Selection, 10 units under Units, plus
-  CommandDispatcher, MoveConfirmation and RouteOverlay. Script: scripts/main.gd.
+  CommandDispatcher, MoveConfirmation, RouteOverlay and DeveloperTools. Script: scripts/main.gd.
 - scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
   ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
   Controls: wheel / PageUp / PageDown zoom; middle-drag, arrow keys (WASD too) and
@@ -99,6 +101,23 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   while a selected unit is moving or the emphasis is changing.
 - Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
+
+## Developer tools (debug builds only)
+- F3 (InputMap action debug_cycle_move_speed) cycles unit movement speed x1 > x2 > x3 > x5 > x1. No
+  selection needed. F8 is not used because it is "Stop Running Project" in the editor. In the editor F3 is
+  only "Find Next" in the script editor. Avoid F4: Alt rotates the camera, and Alt + F4 closes the window.
+- scripts/debug_settings.gd: DebugSettings, a Resource. It owns the list of multipliers and the one current
+  value. resources/debug_settings.tres is one object shared by everyone that refers to it. The value is
+  not exported, so it is never saved; every run starts at x1.
+- Mover.get_effective_speed() = move_speed * multiplier, read on every step. move_speed never changes, and
+  Engine.time_scale is not used: only units get faster. Without `debug_settings`, a Mover runs at x1.
+- New unit scenes: assign resources/debug_settings.tres to `debug_settings` of their Mover (instances of
+  unit.tscn already have it). Nothing else is needed, also for units spawned later.
+- scenes/developer_tools.tscn: DeveloperTools (shortcut; resets to x1 when it leaves the tree) >
+  CanvasLayer > Indicator (scripts/developer_indicator.gd: show_text(), show_briefly(); colours, margins
+  and times are exported). New developer tools can use the same indicator.
+- Release builds: DebugSettings refuses changes (OS.is_debug_build()) and DeveloperTools removes itself.
+  Tested only by simulating that flag; not yet on a real release export (no export templates installed).
 
 ## Selection system
 - scenes/selection.tscn: Selection (root, state) > Controller (input) and CanvasLayer/SelectionBox (visual).

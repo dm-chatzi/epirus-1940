@@ -1,0 +1,43 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/developer_tools.gd" id="1_tools"]
+[ext_resource type="Resource" path="res://resources/debug_settings.tres" id="2_settings"]
+[ext_resource type="Script" path="res://scripts/developer_indicator.gd" id="3_indicator"]
+
+[sub_resource type="StyleBoxFlat" id="Style_panel"]
+resource_local_to_scene = true
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[node name="DeveloperTools" type="Node" node_paths=PackedStringArray("indicator")]
+script = ExtResource("1_tools")
+settings = ExtResource("2_settings")
+indicator = NodePath("CanvasLayer/Indicator")
+
+[node name="CanvasLayer" type="CanvasLayer" parent="."]
+layer = 100
+
+[node name="Indicator" type="PanelContainer" parent="CanvasLayer"]
+visible = false
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_panel")
+script = ExtResource("3_indicator")
+
+[node name="Label" type="Label" parent="CanvasLayer/Indicator"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 13

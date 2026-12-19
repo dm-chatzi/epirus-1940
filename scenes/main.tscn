@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://scripts/move_confirmation.gd" id="7_confirmation"]
 [ext_resource type="PackedScene" path="res://scenes/move_marker.tscn" id="8_marker"]
 [ext_resource type="PackedScene" path="res://scenes/route_overlay.tscn" id="9_routes"]
+[ext_resource type="PackedScene" path="res://scenes/developer_tools.tscn" id="10_devtools"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -57,6 +58,8 @@ marker_scene = ExtResource("8_marker")
 
 [node name="RouteOverlay" parent="." node_paths=PackedStringArray("selection") instance=ExtResource("9_routes")]
 selection = NodePath("../Selection")
+
+[node name="DeveloperTools" parent="." instance=ExtResource("10_devtools")]
 
 [node name="Units" type="Node3D" parent="."]
 

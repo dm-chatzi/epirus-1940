@@ -6,6 +6,7 @@
 [ext_resource type="Shader" path="res://shaders/selection_ring.gdshader" id="4_ring_shader"]
 [ext_resource type="Script" path="res://scripts/mover.gd" id="5_mover"]
 [ext_resource type="Script" path="res://scripts/order_queue.gd" id="6_queue"]
+[ext_resource type="Resource" path="res://resources/debug_settings.tres" id="7_debug"]
 
 [sub_resource type="StandardMaterial3D" id="Mat_uniform"]
 albedo_color = Color(0.42, 0.45, 0.3, 1)
@@ -40,6 +41,7 @@ script = ExtResource("3_ring")
 [node name="Mover" type="Node" parent="." node_paths=PackedStringArray("entity")]
 script = ExtResource("5_mover")
 entity = NodePath("..")
+debug_settings = ExtResource("7_debug")
 
 [node name="OrderQueue" type="Node" parent="." node_paths=PackedStringArray("mover")]
 script = ExtResource("6_queue")
