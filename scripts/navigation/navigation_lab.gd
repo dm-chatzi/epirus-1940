@@ -3,8 +3,9 @@ extends Node3D
 ## Navigation lab (scenes/navigation_lab.tscn, F6): the real battlefield (Main) with static
 ## obstacles, and one navigation region baked from the same footprints as the proxies.
 ##
-## Lab only. Units still move in straight lines; the paths are inspected by the tests and
-## with the navigation debug view. The bake runs once per load of this scene.
+## Units move along navigation paths here (M04.2): the lab connects the battlefield's
+## CommandDispatcher to its planner. The normal battlefield (F5) keeps straight moves.
+## The bake runs once per load of this scene.
 
 ## The real battlefield: camera, selection, ten units, Ground and commands. Not copied.
 @export var main: Node3D
@@ -12,8 +13,12 @@ extends Node3D
 @export var ground: Ground
 ## The region that receives the bake. Its transform must stay the identity.
 @export var region: NavigationRegion3D
-## Answers "is the region in use yet" and gives paths. Used by the tests and future movement.
+## Answers "is the region in use yet" and gives paths. Used by the tests and the planner.
 @export var provider: NavigationProvider
+## The battlefield's dispatcher. The lab gives it the planner, so every move here is planned.
+@export var commands: CommandDispatcher
+## Plans each move's path on the region. Explicitly connected to `commands` in _ready().
+@export var planner: MovePlanner
 ## Parent of the visible obstacle proxies, which are built here from the layout.
 @export var obstacles: Node3D
 ## Draws the navigation mesh in the running game (SceneTree.debug_navigation_hint).
@@ -21,6 +26,10 @@ extends Node3D
 
 
 func _ready() -> void:
+	if commands == null or planner == null:
+		push_error("Navigation lab needs 'commands' and 'planner'; moves would be straight lines.")
+	else:
+		commands.planner = planner
 	var footprints: Array[NavigationFootprint] = NavigationLabLayout.get_footprints()
 	_build_proxies(footprints)
 	var mesh: NavigationMesh = NavigationBuilder.bake(ground, region, footprints)

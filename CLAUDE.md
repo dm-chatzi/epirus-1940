@@ -39,7 +39,7 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run all five (they can run at the same time;
+Automated tests, run all six (they can run at the same time;
 synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
@@ -47,12 +47,14 @@ synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
     <same exe> --headless --path . --script res://tests/test_developer_tools.gd
     <same exe> --headless --path . --script res://tests/test_environment.gd
     <same exe> --headless --path . --script res://tests/test_navigation.gd
+    <same exe> --headless --path . --script res://tests/test_path_following.gd
 
 Shared helpers are in tests/test_base.gd and tests/navigation_geometry.gd.
 
 They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
 check or an unexpected engine error/warning. Expected and announced: one warning about a missing Camera3D
-(selection tests) and one error about an unknown command (command tests).
+(selection tests) and one error about an unknown command (command tests). test_path_following prints an
+EXAMPLE and a NOTE line (a real detour, its frame count): informational, not failures.
 
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100, scripts/ground.gd),
@@ -75,8 +77,12 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   point with a ray from the active camera to the flat y = 0 plane.
 
 ## Command system
-- Flow: main.gd (or later the AI) -> CommandDispatcher.submit(command, entities) -> each entity's
-  OrderQueue -> its Mover. Everything up to the visuals works without input, camera or Selection.
+- Flow: main.gd (or later the AI) -> CommandDispatcher.submit(command, entities) -> per recipient:
+  MovePlanner plans the leg (navigation scenes only) -> that entity's OrderQueue keeps the order with its
+  path -> its Mover walks the path. Everything up to the visuals works without input, camera or Selection.
+  A recipient whose leg cannot be planned is skipped and keeps its orders; a Stop needs no plan.
+- The dispatcher's `planner` decides the mode. Empty (F5, bare tests): one straight segment, always. Set
+  (the navigation lab): a move is rejected unless a real path exists. There is no straight-line fallback.
 - scripts/command.gd, move_command.gd, stop_command.gd: read-only plain data, shared by all recipients.
   MoveCommand has get_destination() and get_queue_mode() (REPLACE or APPEND).
 - Command immutability: values go in through the constructor and come out through methods; a Command
@@ -89,10 +95,16 @@ check or an unexpected engine error/warning. Expected and announced: one warning
 - scripts/command_dispatcher.gd: the one entry point. Checks first, so a rejected command changes
   nothing. Returns the number of recipients; emits command_accepted once per command.
 - scripts/order_queue.gd: component, owns the active and pending orders of one entity (later: one
-  squad). Must be a direct child of the entity; find it with OrderQueue.find_for(entity).
-  orders_changed = any change; order_completed = arrived, never for cancelled or replaced orders.
-- scripts/mover.gd: component, straight-line movement in _process(), no navigation. Only OrderQueue
-  should use it. Arrival comes only from advance(), at most one per step, so orders never recurse.
+  squad), each with its planned path. Must be a direct child of the entity; find it with
+  OrderQueue.find_for(entity). replace_orders(order, path) and append_order(order, path) take a path
+  from the dispatcher only. orders_changed = any change; order_completed = arrived at the end of an
+  order, never for cancelled or replaced orders.
+- scripts/mover.gd: component, walks one path (follow()) in _process(). Owns only the progress; the
+  queue is its only user. Arrival comes only from advance(), at most one per step, after the path's
+  last point. Corners inside one order are passed in the same step. move_to() is one straight segment,
+  for tests only.
+- scripts/navigation/move_planner.gd: MovePlanner, scene-local component that plans a leg on the
+  navigation region (see "Navigation lab"). Tolerances and units are documented in it.
 - Controls: right click replaces orders, Shift + right click appends a waypoint, X (InputMap action
   command_stop, physical key, so it works on a Greek layout) stops and drops all orders.
 - Visuals only read gameplay state: scripts/move_confirmation.gd spawns one scenes/move_marker.tscn per
@@ -105,14 +117,21 @@ check or an unexpected engine error/warning. Expected and announced: one warning
 - Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
 
-## Navigation lab (M04.1: built; movement is still straight-line)
-- scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D
-  and a NavigationProvider. The obstacles are data in scripts/navigation/navigation_lab_layout.gd; the bake
-  is built from them and the Ground once per load (no bake file). Units do not use the paths yet.
+## Navigation lab (M04.2: units follow navigation paths; F5 stays straight)
+- scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D,
+  a NavigationProvider and a MovePlanner. The lab gives the battlefield's CommandDispatcher the planner in
+  _ready(). The obstacles are data in scripts/navigation/navigation_lab_layout.gd; the bake is built from
+  them and the Ground once per load (no bake file).
+- Planning: a move is accepted only if a real path starts at the unit's position (XZ, 0.25 m), ends at a
+  walkable point within 0.25 m of the click, and has no gap. Otherwise it is rejected: a blocked click
+  (inside a solid or across a wall) is refused until M04.3. Shift waypoints are planned from the end of
+  the previous order. Constants and reasons: scripts/navigation/move_planner.gd.
 - Clearance: scripts/navigation/navigation_profile.gd (capsule 0.5 m, agent radius 0.75 m). Bake with
   carve = false: the holes are eroded like the map edge. Details and measurements: docs/NAVIGATION.md.
-- Test suite: tests/test_navigation.gd (real NavigationServer3D queries, bounded waits, a fixture table printed
-  at the end). Geometry helper: tests/navigation_geometry.gd.
+- Route lines in the lab still join the destinations with straight lines (intent only) until M04.4.
+- Test suites: tests/test_navigation.gd (real NavigationServer3D queries, bounded waits, a fixture table
+  printed at the end) and tests/test_path_following.gd (planning, movement, rejections, lab input).
+  Geometry helper: tests/navigation_geometry.gd.
 
 ## Winter ground (visual only)
 - materials/environment/winter_ground.tres on Ground's `Material Override`. Clear that property to get the
@@ -213,7 +232,8 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Next milestone
-- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab) is done. Next is M04.2: movement along
-  the navigation paths, replacing the inside of Mover, without changing commands or the dispatcher. Its
-  decisions and measurements: docs/NAVIGATION.md. Deferred visual work (vegetation, mountains, weather,
-  puddles, route readability): docs/PROJECT_STATUS.md, "after v0.1" list.
+- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab) and M04.2 (path following in the lab)
+  are done. Next is M04.3: blocked destinations, the nearest physically reachable point for each order
+  origin (replaces only the rejection in MovePlanner). Then M04.4: routed route lines. Decisions and
+  measurements: docs/NAVIGATION.md. Deferred visual work (vegetation, mountains, weather, puddles, route
+  readability): docs/PROJECT_STATUS.md, "after v0.1" list.

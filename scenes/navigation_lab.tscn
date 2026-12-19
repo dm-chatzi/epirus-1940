@@ -3,13 +3,16 @@
 [ext_resource type="Script" path="res://scripts/navigation/navigation_lab.gd" id="1_lab"]
 [ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_main"]
 [ext_resource type="Script" path="res://scripts/navigation/navigation_provider.gd" id="3_provider"]
+[ext_resource type="Script" path="res://scripts/navigation/move_planner.gd" id="4_planner"]
 
-[node name="NavigationLab" type="Node3D" node_paths=PackedStringArray("main", "ground", "region", "provider", "obstacles")]
+[node name="NavigationLab" type="Node3D" node_paths=PackedStringArray("main", "ground", "region", "provider", "commands", "planner", "obstacles")]
 script = ExtResource("1_lab")
 main = NodePath("Main")
 ground = NodePath("Main/Ground")
 region = NodePath("NavigationRegion3D")
 provider = NodePath("NavigationProvider")
+commands = NodePath("Main/CommandDispatcher")
+planner = NodePath("MovePlanner")
 obstacles = NodePath("Obstacles")
 
 [node name="Main" parent="." instance=ExtResource("2_main")]
@@ -20,6 +23,11 @@ obstacles = NodePath("Obstacles")
 script = ExtResource("3_provider")
 region = NodePath("../NavigationRegion3D")
 
+[node name="MovePlanner" type="Node" parent="." node_paths=PackedStringArray("provider", "ground")]
+script = ExtResource("4_planner")
+provider = NodePath("../NavigationProvider")
+ground = NodePath("../Main/Ground")
+
 [node name="Obstacles" type="Node3D" parent="."]
 
 [node name="LabNotice" type="CanvasLayer" parent="."]
@@ -29,5 +37,5 @@ offset_left = 12.0
 offset_top = 12.0
 offset_right = 640.0
 offset_bottom = 60.0
-text = "NAVIGATION LAB: obstacles and navigation mesh are built from the same data.
-Units still move in straight lines; paths are not used by movement yet."
+text = "NAVIGATION LAB: moves follow navigation paths around the obstacles.
+Route lines still join the destinations with straight lines (intent only) until M04.4."

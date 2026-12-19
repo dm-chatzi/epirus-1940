@@ -1,13 +1,18 @@
 class_name Mover
 extends Node
-## Component that moves its entity in a straight line to one destination.
+## Component that walks its entity along a path: a polyline of ground points.
 ##
-## It knows nothing about orders or queues; OrderQueue tells it where to go and
-## should be its only user. A navigation-based version can replace it by keeping
-## move_to(), stop() and the arrived signal.
+## OrderQueue gives it the path of the active order, already planned and checked by
+## CommandDispatcher. Mover owns only the progress along that path. It does not look for
+## routes and does not choose the next order.
+##
+## Each advance(delta) has one distance budget: move_speed (with the developer multiplier)
+## times delta. The budget is spent across the corners of the same path, so a long step
+## does not stop at the first bend. Reaching the last point is the only completion; a
+## corner is passed silently. Units: metres and seconds.
 
-## Emitted once when the destination is reached. Never emitted by stop() or when
-## move_to() replaces the destination.
+## Emitted once when the last point of the path is reached. Never emitted by stop(), by
+## follow(), or when a new path replaces the old one.
 signal arrived
 
 ## The object that is moved.
@@ -17,7 +22,11 @@ signal arrived
 ## Optional. Speeds up movement while testing; without it, units move at move_speed.
 @export var debug_settings: DebugSettings
 
-var _destination: Vector3
+## The points of the active path. Element 0 is where the path starts; the entity walks
+## from its own position towards element 1, then on.
+var _path: PackedVector3Array = PackedVector3Array()
+## Index of the point being walked to. Element 0 is never a target.
+var _next: int = 0
 var _moving: bool = false
 
 
@@ -31,17 +40,34 @@ func _process(delta: float) -> void:
 	advance(delta)
 
 
-## Replaces the current destination, if any. Arrival is always reported by a later
-## advance(), never from inside this call, even if the entity is already there.
-func move_to(destination: Vector3) -> void:
+## Starts walking `path` (ground points, element 0 is the start). It replaces any path in
+## progress, without an arrival. Arrival is always reported by a later advance(), never
+## from inside this call, even for a path with no distance in it.
+func follow(path: PackedVector3Array) -> void:
 	if entity == null:
 		return
-	_destination = destination
+	if path.is_empty():
+		push_error("Mover '%s' was given an empty path; it stops." % entity.name)
+		stop()
+		return
+	_path = path
+	_next = 1
 	_moving = true
 	set_process(true)
 
 
+## One straight segment from where the entity stands to `destination`, without any checks.
+## Only for navigation-free tests and tools: orders go through OrderQueue.
+func move_to(destination: Vector3) -> void:
+	if entity == null:
+		return
+	follow(PackedVector3Array([entity.global_position, destination]))
+
+
+## Stops where it stands and forgets the path. No arrival is reported.
 func stop() -> void:
+	_path = PackedVector3Array()
+	_next = 0
 	_moving = false
 	set_process(false)
 
@@ -59,21 +85,34 @@ func get_effective_speed() -> float:
 
 
 ## One simulation step of `delta` seconds. Called every frame while moving.
+## Never moves more than the budget, never overshoots a corner, and turns only towards a
+## segment with a real length.
 func advance(delta: float) -> void:
 	if not _moving:
 		return
 
-	var to_destination: Vector3 = _destination - entity.global_position
-	to_destination.y = 0.0
-	var distance: float = to_destination.length()
-	var step: float = get_effective_speed() * delta
+	var budget: float = get_effective_speed() * delta
+	while _next < _path.size():
+		var target: Vector3 = _path[_next]
+		var here: Vector3 = entity.global_position
+		var to_target := Vector3(target.x - here.x, 0.0, target.z - here.z)
+		var distance: float = to_target.length()
+		if distance <= budget:
+			# A corner (or the end) within the budget: snap to it and spend its distance.
+			# Zero-length legs also land here, without any division.
+			budget -= distance
+			entity.global_position = target
+			_next += 1
+			continue
 
-	if distance <= step:
-		entity.global_position = Vector3(_destination.x, entity.global_position.y, _destination.z)
-		stop()
-		arrived.emit()
+		# The budget ends before the corner, so distance > budget >= 0: no zero division.
+		var direction: Vector3 = to_target / distance
+		entity.global_position = Vector3(
+			here.x + direction.x * budget, target.y, here.z + direction.z * budget
+		)
+		entity.look_at(entity.global_position + direction, Vector3.UP)
 		return
 
-	var direction: Vector3 = to_destination / distance
-	entity.global_position += direction * step
-	entity.look_at(entity.global_position + direction, Vector3.UP)
+	# Every point is reached. Stop before the signal: a listener may start a new path.
+	stop()
+	arrived.emit()

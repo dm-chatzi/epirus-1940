@@ -2,8 +2,12 @@ class_name CommandDispatcher
 extends Node
 ## The one entry point for gameplay commands, for the player and later the AI.
 ##
-## Checks a command completely before touching any queue, so a rejected command
-## leaves existing orders alone. Knows nothing about input, selection or visuals.
+## Checks a command before touching any queue, so a rejected command leaves existing
+## orders alone. Knows nothing about input, selection or visuals.
+##
+## A move is planned per recipient before anything is accepted: each recipient's leg starts
+## where that recipient stands (REPLACE) or where its last order ends (APPEND). Recipients
+## whose leg cannot be planned keep their orders, and the rest get theirs.
 ##
 ## Units never get the sender's MoveCommand but a new one made here, with the checked
 ## destination placed on the ground. All recipients and listeners share that one, so
@@ -14,8 +18,12 @@ extends Node
 ## units really got, so its destination is on the ground.
 signal command_accepted(command: Command, recipient_count: int)
 
-## Move destinations must be on this ground.
+## Move destinations must be on this ground. Heights of all paths come from it too.
 @export var ground: Ground
+## The navigation planner. Leave it empty only in a scene without navigation (the F5 test
+## scene): then every move is one straight segment. With a planner, a move is rejected
+## whenever the planner cannot find a valid path, so nothing ever cuts through a wall.
+@export var planner: MovePlanner
 
 @export_group("Debug")
 ## Print commands to the Output panel.
@@ -43,22 +51,16 @@ func submit(command: Command, recipients: Array[Node3D]) -> int:
 	var queues: Array[OrderQueue] = _find_queues(recipients)
 	if queues.is_empty():
 		return 0
-	var accepted: Command = command
-	if move != null:
-		move = _place_on_ground(move)
-		accepted = move
-	if debug_logging:
-		_log_accepted(move, queues)
 
-	for queue: OrderQueue in queues:
-		if move == null:
+	# Stop needs no path, so it works even when navigation is unavailable.
+	if move == null:
+		if debug_logging:
+			_log_accepted(null, queues)
+		for queue: OrderQueue in queues:
 			queue.cancel_orders()
-		elif move.get_queue_mode() == MoveCommand.QueueMode.APPEND:
-			queue.append_order(move)
-		else:
-			queue.replace_orders(move)
-	command_accepted.emit(accepted, queues.size())
-	return queues.size()
+		command_accepted.emit(command, queues.size())
+		return queues.size()
+	return _order_moves(_place_on_ground(move), queues)
 
 
 func _is_valid_destination(destination: Vector3) -> bool:
@@ -70,6 +72,46 @@ func _place_on_ground(move: MoveCommand) -> MoveCommand:
 	return MoveCommand.new(
 		ground.get_surface_point(move.get_destination()), move.get_queue_mode()
 	)
+
+
+## Plans every recipient's leg first, then applies the plans that succeeded. Returns the
+## number of recipients that got the order.
+func _order_moves(move: MoveCommand, queues: Array[OrderQueue]) -> int:
+	var append: bool = move.get_queue_mode() == MoveCommand.QueueMode.APPEND
+	var plans: Dictionary[OrderQueue, PackedVector3Array] = {}
+	for queue: OrderQueue in queues:
+		var start: Vector3 = queue.get_last_end_point() if append else queue.mover.entity.global_position
+		var path: PackedVector3Array = _plan_leg(start, move.get_destination())
+		if path.is_empty():
+			continue
+		plans[queue] = path
+	if plans.is_empty():
+		return 0
+
+	var accepted: Array[OrderQueue] = []
+	accepted.assign(plans.keys())
+	for queue: OrderQueue in accepted:
+		if append:
+			queue.append_order(move, plans[queue])
+		else:
+			queue.replace_orders(move, plans[queue])
+	if debug_logging:
+		_log_accepted(move, accepted)
+	command_accepted.emit(move, accepted.size())
+	return accepted.size()
+
+
+## The path of one leg, or empty if it is rejected. Without a planner: one straight segment
+## on the ground, which is only correct in a scene with no obstacles.
+func _plan_leg(start: Vector3, destination: Vector3) -> PackedVector3Array:
+	if planner == null:
+		var direct := PackedVector3Array()
+		direct = MovePlanner.append_distinct(direct, ground.get_surface_point(start))
+		return MovePlanner.append_distinct(direct, ground.get_surface_point(destination))
+	var path: PackedVector3Array = planner.plan(start, destination)
+	if path.is_empty() and debug_logging:
+		_log("Rejected leg from %s to %s: %s" % [start, destination, planner.get_last_rejection()])
+	return path
 
 
 ## Each queue once, even if an entity is listed twice. The loop variable is a
