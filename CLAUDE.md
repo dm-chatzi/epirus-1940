@@ -39,15 +39,16 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run all four (they can run at the same time;
+Automated tests, run all five (they can run at the same time;
 synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
     <same exe> --headless --path . --script res://tests/test_commands.gd
     <same exe> --headless --path . --script res://tests/test_developer_tools.gd
     <same exe> --headless --path . --script res://tests/test_environment.gd
+    <same exe> --headless --path . --script res://tests/test_navigation.gd
 
-Shared helpers are in tests/test_base.gd.
+Shared helpers are in tests/test_base.gd and tests/navigation_geometry.gd.
 
 They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
 check or an unexpected engine error/warning. Expected and announced: one warning about a missing Camera3D
@@ -103,6 +104,15 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   while a selected unit is moving or the emphasis is changing.
 - Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
+
+## Navigation lab (M04.1: built; movement is still straight-line)
+- scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D
+  and a NavigationProvider. The obstacles are data in scripts/navigation/navigation_lab_layout.gd; the bake
+  is built from them and the Ground once per load (no bake file). Units do not use the paths yet.
+- Clearance: scripts/navigation/navigation_profile.gd (capsule 0.5 m, agent radius 0.75 m). Bake with
+  carve = false: the holes are eroded like the map edge. Details and measurements: docs/NAVIGATION.md.
+- Test suite: tests/test_navigation.gd (real NavigationServer3D queries, bounded waits, a fixture table printed
+  at the end). Geometry helper: tests/navigation_geometry.gd.
 
 ## Winter ground (visual only)
 - materials/environment/winter_ground.tres on Ground's `Material Override`. Clear that property to get the
@@ -203,6 +213,7 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Next milestone
-- Milestone 04, Navigation & Pathfinding: movement along navigation paths (NavigationServer), replacing
-  the inside of Mover. Deferred visual work (vegetation, mountains, weather, puddles, route readability):
-  docs/PROJECT_STATUS.md, "after v0.1" list.
+- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab) is done. Next is M04.2: movement along
+  the navigation paths, replacing the inside of Mover, without changing commands or the dispatcher. Its
+  decisions and measurements: docs/NAVIGATION.md. Deferred visual work (vegetation, mountains, weather,
+  puddles, route readability): docs/PROJECT_STATUS.md, "after v0.1" list.

@@ -30,5 +30,10 @@ func get_surface_point(point: Vector3) -> Vector3:
 	return Vector3(point.x, _get_bounds().end.y, point.z)
 
 
+## The map boundaries in world space (an AABB). Navigation uses it for its own ground rectangle.
+func get_bounds() -> AABB:
+	return _get_bounds()
+
+
 func _get_bounds() -> AABB:
 	return global_transform * get_aabb()

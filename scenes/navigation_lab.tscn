@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/navigation/navigation_lab.gd" id="1_lab"]
+[ext_resource type="PackedScene" path="res://scenes/main.tscn" id="2_main"]
+[ext_resource type="Script" path="res://scripts/navigation/navigation_provider.gd" id="3_provider"]
+
+[node name="NavigationLab" type="Node3D" node_paths=PackedStringArray("main", "ground", "region", "provider", "obstacles")]
+script = ExtResource("1_lab")
+main = NodePath("Main")
+ground = NodePath("Main/Ground")
+region = NodePath("NavigationRegion3D")
+provider = NodePath("NavigationProvider")
+obstacles = NodePath("Obstacles")
+
+[node name="Main" parent="." instance=ExtResource("2_main")]
+
+[node name="NavigationRegion3D" type="NavigationRegion3D" parent="."]
+
+[node name="NavigationProvider" type="Node" parent="." node_paths=PackedStringArray("region")]
+script = ExtResource("3_provider")
+region = NodePath("../NavigationRegion3D")
+
+[node name="Obstacles" type="Node3D" parent="."]
+
+[node name="LabNotice" type="CanvasLayer" parent="."]
+
+[node name="Text" type="Label" parent="LabNotice"]
+offset_left = 12.0
+offset_top = 12.0
+offset_right = 640.0
+offset_bottom = 60.0
+text = "NAVIGATION LAB: obstacles and navigation mesh are built from the same data.
+Units still move in straight lines; paths are not used by movement yet."
