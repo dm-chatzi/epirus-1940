@@ -27,9 +27,25 @@ in the mountains of Epirus (Kalpaki area). For the developer and friends; not so
 - Write it simply first; generalise only when something is needed a second time.
 - Keep multiplayer possible later (don't rule it out).
 
+## Checking for script errors
+Run after every change, before asking Dimitris to test (the console build prints errors to the terminal):
+
+    "C:\Users\lalap\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe" --headless --path . --quit-after 120
+
+It loads the main scene and runs 120 frames, so parse errors and errors in `_ready`/`_process` show up.
+The exit code is 0 even on errors: read the output. Clean output is just the version line.
+It cannot test visuals or feel; those still need a manual run.
+
+After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
+otherwise the class is not found.
+
+Selection tests (state, plus synthetic mouse/keyboard input on the real main scene; exit code 1 on failure):
+
+    <same exe> --headless --path . --script res://tests/test_selection.gd
+
 ## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
-  one CameraRig instance, one Unit instance. Script: scripts/main.gd.
+  one CameraRig, one Selection, 10 units under Units. Script: scripts/main.gd.
 - scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
   ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
   Controls: wheel / PageUp / PageDown zoom; middle-drag, arrow keys (WASD too) and
@@ -37,14 +53,45 @@ in the mountains of Epirus (Kalpaki area). For the developer and friends; not so
   resets tilt, double Backspace also resets rotation and zoom; Home flies back to the
   start position. Tilt gets steeper when zoomed out. Clamped to the 100x100 ground.
   All speeds and limits are @export vars at the top of the script.
-- scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1.
+- scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1,
+  a Selectable component and a SelectionRing.
 - scripts/unit.gd: class Unit, move_to(target) walks in a straight line at 3 m/s.
 - scripts/main.gd: right-click -> ray from the active camera hits the y = 0 plane ->
-  unit.move_to(point). Placeholder: no commands, selection or navigation yet.
+  _issue_move_order() calls move_to() on the selected units. Temporary: this function is
+  the single place to replace with MoveCommand. No commands or navigation yet.
+
+## Selection system
+- scenes/selection.tscn: Selection (root, state) > Controller (input) and CanvasLayer/SelectionBox (visual).
+- scripts/selection.gd: Selection, the only owner of what is selected. Read it with
+  get_selected_entities() (a copy) / is_selected() / get_selection_count(), or listen to
+  selection_changed(entities), emitted once per effective change. Local player state:
+  simulation and AI must not depend on it.
+- scripts/selection_controller.gd: turns input into selection changes; owns gesture and cancel rules.
+- scripts/selection_picker.gd: stateless screen-space queries (click, box). No physics.
+- scripts/selection_preview.gd: live preview during a box drag. Shows what release would select,
+  through Selectable.preview_changed. Presentation only: never changes Selection or emits its
+  signals. Runs per frame only while dragging, and uses the same box query as the final selection.
+- scripts/selectable.gd: component; links to its entity, its position is the anchor, has click bounds.
+- scripts/selection_box.gd, scripts/selection_ring.gd + shaders/selection_ring.gdshader: visuals only.
+  The ring has one state: NORMAL (hidden), PREVIEW (light green) or SELECTED. A preview overrides
+  the confirmed look until the drag ends. Colours, opacity and thickness are exported on the ring.
+- Controls: left click selects, drag selects a box, Shift + click toggles, Shift + drag adds,
+  Escape cancels a drag or else clears. Shift is read at mouse release;
+  the preview follows Shift live.
+- To make an entity selectable: add a Selectable child at its visual centre, set `entity`, and
+  connect `selected_changed` to set_selected() and `preview_changed` to set_preview() of a
+  SelectionRing (see scenes/unit.tscn).
+- Debug output: `debug_logging` on Selection/Controller (selection) and on Main (move orders).
+- Limitations: no terrain/building occlusion; units ordered to one point end up on top of each
+  other (no formations); the drag box is fixed to the screen, not the ground, if the camera pans.
 
 ## Decisions
 - The camera rotates freely (any angle, no snapping to 90 degrees). Everything that
   depends on screen direction (pan, picking) must use the camera, never fixed world axes.
+- Click picking is done in screen space, not with Area3D, because units are not physics bodies.
+- The player will mostly command squads, not single soldiers: clicking any soldier of a squad will
+  select the whole squad. Until squads exist, each capsule stands for one selectable entity. The
+  selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Possible next steps
-- Selection (left-click, box select) with several units.
+- Command objects (MoveCommand), replacing _issue_move_order() in main.gd.

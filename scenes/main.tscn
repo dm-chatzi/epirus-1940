@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/unit.tscn" id="2_unit"]
 [ext_resource type="PackedScene" path="res://scenes/camera_rig.tscn" id="3_rig"]
+[ext_resource type="PackedScene" path="res://scenes/selection.tscn" id="4_selection"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sgp6g"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -19,8 +20,9 @@ glow_enabled = true
 [sub_resource type="PlaneMesh" id="PlaneMesh_sgp6g"]
 size = Vector2(100, 100)
 
-[node name="Main" type="Node3D" unique_id=61325145]
+[node name="Main" type="Node3D" unique_id=61325145 node_paths=PackedStringArray("selection")]
 script = ExtResource("1_main")
+selection = NodePath("Selection")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=122735826]
 environment = SubResource("Environment_0wfyh")
@@ -34,4 +36,36 @@ mesh = SubResource("PlaneMesh_sgp6g")
 
 [node name="CameraRig" parent="." instance=ExtResource("3_rig")]
 
-[node name="Unit" parent="." instance=ExtResource("2_unit")]
+[node name="Selection" parent="." instance=ExtResource("4_selection")]
+
+[node name="Units" type="Node3D" parent="."]
+
+[node name="Unit_01" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, -2)
+
+[node name="Unit_02" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, -2)
+
+[node name="Unit_03" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2)
+
+[node name="Unit_04" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, -2)
+
+[node name="Unit_05" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -2)
+
+[node name="Unit_06" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 2)
+
+[node name="Unit_07" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 2)
+
+[node name="Unit_08" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2)
+
+[node name="Unit_09" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 2)
+
+[node name="Unit_10" parent="Units" instance=ExtResource("2_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, 2)
