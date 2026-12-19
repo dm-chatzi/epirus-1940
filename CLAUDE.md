@@ -27,14 +27,24 @@ in the mountains of Epirus (Kalpaki area). For the developer and friends; not so
 - Write it simply first; generalise only when something is needed a second time.
 - Keep multiplayer possible later (don't rule it out).
 
-## Current state (2026-12-17)
+## Current state (2026-12-19)
 - scenes/main.tscn: test scene. Flat ground (PlaneMesh 100x100), sun, environment,
-  Camera3D at (0, 20, 20) tilted -33 degrees, one Unit instance. Script: scripts/main.gd.
+  one CameraRig instance, one Unit instance. Script: scripts/main.gd.
+- scenes/camera_rig.tscn + scripts/camera_rig.gd: RTS camera. CameraRig (Node3D, on the
+  ground at the look-at point) > Arm (pitch) > Camera3D (distance along the arm).
+  Controls: wheel / PageUp / PageDown zoom; middle-drag, arrow keys (WASD too) and
+  screen-edge mouse pan; Alt + mouse rotates (left/right) and tilts (up/down); Backspace
+  resets tilt, double Backspace also resets rotation and zoom; Home flies back to the
+  start position. Tilt gets steeper when zoomed out. Clamped to the 100x100 ground.
+  All speeds and limits are @export vars at the top of the script.
 - scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1.
 - scripts/unit.gd: class Unit, move_to(target) walks in a straight line at 3 m/s.
-- scripts/main.gd: right-click -> ray hits the y = 0 plane -> unit.move_to(point).
-  Placeholder: no commands, selection or navigation yet.
+- scripts/main.gd: right-click -> ray from the active camera hits the y = 0 plane ->
+  unit.move_to(point). Placeholder: no commands, selection or navigation yet.
+
+## Decisions
+- The camera rotates freely (any angle, no snapping to 90 degrees). Everything that
+  depends on screen direction (pan, picking) must use the camera, never fixed world axes.
 
 ## Possible next steps
-- RTS camera (WASD / edge pan, mouse-wheel zoom).
 - Selection (left-click, box select) with several units.
