@@ -39,12 +39,13 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run all three (they can run at the same time;
+Automated tests, run all four (they can run at the same time;
 synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
     <same exe> --headless --path . --script res://tests/test_commands.gd
     <same exe> --headless --path . --script res://tests/test_developer_tools.gd
+    <same exe> --headless --path . --script res://tests/test_environment.gd
 
 Shared helpers are in tests/test_base.gd.
 
@@ -68,6 +69,7 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   contains_point() and get_surface_point(). Real terrain will replace it, together with the flat y = 0 ray in main.gd.
 - scenes/unit.tscn: Node3D root with scripts/unit.gd, a capsule mesh body at y = 1,
   components Selectable, OrderQueue and Mover, and a SelectionRing. scripts/unit.gd has no logic.
+- The Ground node shows the winter ground through `Material Override` (see "Winter ground" below).
 - scripts/main.gd: turns player input into commands for the selected units. The click becomes a
   point with a ray from the active camera to the flat y = 0 plane.
 
@@ -101,6 +103,30 @@ check or an unexpected engine error/warning. Expected and announced: one warning
   while a selected unit is moving or the emphasis is changing.
 - Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
+
+## Winter ground (visual only)
+- materials/environment/winter_ground.tres on Ground's `Material Override`. Clear that property to get the
+  plain test ground back. Gameplay (ground.gd, boundaries, height) does not know about the material.
+- shaders/environment/winter_ground.gdshader: one opaque shader. Masks (noise, road) > layers (grass, meadow,
+  soil, gravel, mud, stacked by height) > weather (moisture, puddles, snow). Defaults live in the shader; the
+  material holds the textures, the three weather values and anything changed in the Inspector.
+- Everything is in world metres. Texture scales are "metres per repeat". The closest camera sees about 1 cm
+  per pixel, so 1K textures are enough.
+- Each layer has 2 packed textures: albedo + height, and normal xy (OpenGL) + roughness + occlusion. They are
+  BC7 with mipmaps: new ones need the same .import settings (VRAM compressed, high quality, mipmaps on,
+  fix_alpha_border off), and are sampled with sample_layer(), which hides the repeats.
+- tools/bake_ground_textures.gd makes the textures, the noise and the road field. Sources and licenses:
+  docs/ASSET_SOURCES.md. Road: edit resources/environment/rural_road_curve.tres, run the tool with `road`,
+  then --import. Width, ruts, mud and snow of the road are shader parameters and need no baking.
+- Derivative-based relief (slope_of) must only get smooth heights; fine noise there turns into blocky pixels.
+- Weather later: a weather system owns its values and sends them with set_shader_parameter(): snow_coverage,
+  ground_wetness, mud_amount (each 0 to 1, independent). Never read gameplay state back from the shader.
+- Real terrain later: the shader already uses world position and follows the surface normal. Steep slopes
+  would need projection from the side, and the clearing around the map centre a painted mask.
+- Measured on the RX 6800 XT, 1920x1080: 0.12 to 0.24 ms more GPU time than the plain ground.
+- Headless runs do not compile shaders for the GPU: after a shader change, look at the game.
+- Known: the passive route lines (dark green, 35%) are almost invisible on this ground; tune them in
+  scenes/route_overlay.tscn.
 
 ## Developer tools (debug builds only)
 - F3 (InputMap action debug_cycle_move_speed) cycles unit movement speed x1 > x2 > x3 > x5 > x1. No
