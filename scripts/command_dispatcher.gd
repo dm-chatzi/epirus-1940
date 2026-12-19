@@ -18,11 +18,18 @@ extends Node
 ## units really got, so its destination is on the ground.
 signal command_accepted(command: Command, recipient_count: int)
 
+## A move was accepted by at least one recipient. Emitted once per move, right after
+## command_accepted, with the point its confirmation marker belongs at: the effective point of the
+## accepting recipient nearest the click (MovePlanner.pick_nearest_effective). Never emitted for a
+## rejected move or for Stop. Each recipient's own endpoint is in its OrderQueue.
+signal move_accepted(command: MoveCommand, marker_point: Vector3)
+
 ## Move destinations must be on this ground. Heights of all paths come from it too.
 @export var ground: Ground
 ## The navigation planner. Leave it empty only in a scene without navigation (the F5 test
-## scene): then every move is one straight segment. With a planner, a move is rejected
-## whenever the planner cannot find a valid path, so nothing ever cuts through a wall.
+## scene): then every move is one straight segment. With a planner, each recipient's leg is
+## resolved from its own origin (MovePlanner): exact, or to the nearest point it can reach.
+## Nothing ever cuts through a wall, and a leg that cannot be resolved is rejected.
 @export var planner: MovePlanner
 
 @export_group("Debug")
@@ -74,44 +81,52 @@ func _place_on_ground(move: MoveCommand) -> MoveCommand:
 	)
 
 
-## Plans every recipient's leg first, then applies the plans that succeeded. Returns the
+## Plans every recipient's leg first, then applies the legs that were accepted. Each recipient
+## resolves the click from its own origin, so one click can end in several places. Returns the
 ## number of recipients that got the order.
 func _order_moves(move: MoveCommand, queues: Array[OrderQueue]) -> int:
 	var append: bool = move.get_queue_mode() == MoveCommand.QueueMode.APPEND
-	var plans: Dictionary[OrderQueue, PackedVector3Array] = {}
+	var legs: Dictionary[OrderQueue, LegResult] = {}
 	for queue: OrderQueue in queues:
 		var start: Vector3 = queue.get_last_end_point() if append else queue.mover.entity.global_position
-		var path: PackedVector3Array = _plan_leg(start, move.get_destination())
-		if path.is_empty():
-			continue
-		plans[queue] = path
-	if plans.is_empty():
+		var leg: LegResult = _plan_leg(start, move.get_destination())
+		if leg.is_accepted():
+			legs[queue] = leg
+	if legs.is_empty():
 		return 0
 
 	var accepted: Array[OrderQueue] = []
-	accepted.assign(plans.keys())
+	accepted.assign(legs.keys())
+	var accepted_legs: Array[LegResult] = []
 	for queue: OrderQueue in accepted:
+		var leg: LegResult = legs[queue]
+		accepted_legs.append(leg)
 		if append:
-			queue.append_order(move, plans[queue])
+			queue.append_order(move, leg.get_path())
 		else:
-			queue.replace_orders(move, plans[queue])
+			queue.replace_orders(move, leg.get_path())
 	if debug_logging:
 		_log_accepted(move, accepted)
 	command_accepted.emit(move, accepted.size())
+	var marker_leg: LegResult = MovePlanner.pick_nearest_effective(accepted_legs)
+	move_accepted.emit(move, marker_leg.get_effective_point())
 	return accepted.size()
 
 
-## The path of one leg, or empty if it is rejected. Without a planner: one straight segment
-## on the ground, which is only correct in a scene with no obstacles.
-func _plan_leg(start: Vector3, destination: Vector3) -> PackedVector3Array:
+## The leg for one recipient. Without a planner: one straight segment on the ground, which is
+## only correct in a scene with no obstacles.
+func _plan_leg(start: Vector3, destination: Vector3) -> LegResult:
+	var leg: LegResult
 	if planner == null:
 		var direct := PackedVector3Array()
 		direct = MovePlanner.append_distinct(direct, ground.get_surface_point(start))
-		return MovePlanner.append_distinct(direct, ground.get_surface_point(destination))
-	var path: PackedVector3Array = planner.plan(start, destination)
-	if path.is_empty() and debug_logging:
-		_log("Rejected leg from %s to %s: %s" % [start, destination, planner.get_last_rejection()])
-	return path
+		direct = MovePlanner.append_distinct(direct, ground.get_surface_point(destination))
+		leg = LegResult.exact(start, destination, direct, 0)
+	else:
+		leg = planner.plan(start, destination)
+	if debug_logging:
+		_log(leg.describe())
+	return leg
 
 
 ## Each queue once, even if an entity is listed twice. The loop variable is a

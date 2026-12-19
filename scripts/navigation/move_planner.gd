@@ -1,13 +1,22 @@
 class_name MovePlanner
 extends Node
-## Plans the path of one move leg on the navigation mesh (M04.2). Scene-local component:
+## Plans and resolves one move leg on the navigation mesh (M04.2, M04.3). Scene-local component:
 ## CommandDispatcher asks it for each recipient's leg before accepting the order.
 ##
-## A leg is accepted only if a real path starts at the actual origin, reaches the walkable
-## point requested and has no gap. Anything else returns an empty path, and the recipient
-## keeps its orders. There is no straight-line fallback here: a scene that has a planner
-## rejects moves while its map is missing, empty or not synchronized yet. Only a scene
-## without a MovePlanner moves units in straight segments (the F5 test scene).
+## Resolution (M04.3), for each recipient from its own origin:
+##   1. EXACT: the server's path from the origin ends at the requested point. A wall in the way
+##      does not matter: the path goes around it.
+##   2. ADJUSTED: otherwise the requested point is inside a solid, on the eroded margin, or on
+##      an island the origin cannot reach. The walkable point nearest to the click (XZ) that
+##      this origin really reaches is chosen. Candidates are the nearest point of every walkable
+##      polygon, nearest first, and each one is verified by a server path from the origin. A
+##      partial path is never accepted.
+##   3. REJECTED: nothing is planned; the recipient keeps its orders. This happens for a
+##      non-finite or out-of-ground request, an unavailable or unsupported map, an origin that is
+##      not on the walkable mesh, and a mesh with no reachable walkable point.
+##
+## There is no straight-line fallback here, and no preference for a faster, dry or road route.
+## Only a scene without a MovePlanner moves units in straight segments (the F5 test scene).
 ##
 ## Units: metres. Every tolerance compares XZ only; heights are not checked here.
 ## Owns no RIDs: queries go through NavigationProvider.
@@ -15,10 +24,15 @@ extends Node
 ## How far the origin may be from the first point the server returns (XZ, metres). Units
 ## stand on walkable ground, so a larger gap means the origin is off the mesh.
 const ORIGIN_TOLERANCE: float = 0.25
-## How far the requested destination may be from the walkable point the path ends at (XZ,
-## metres). Larger means the destination is inside a solid or across a wall. Blocked
-## destinations are rejected here; M04.3 replaces that policy.
-const DESTINATION_TOLERANCE: float = 0.25
+## How far the path's end may be from the requested point for the leg to be EXACT (XZ,
+## metres). This is numerical error only: the server snaps an on-mesh point to within float
+## precision. The margin of the walls (0.75 m) is far larger and is handled by ADJUSTED.
+## Also the tolerance a verified candidate must meet.
+const EXACT_TOLERANCE: float = 0.01
+## Candidates whose XZ distances to the requested point differ by at most this (metres) are a
+## tie. A tie goes to the smaller X, then the smaller Z, so the same click always gives the
+## same point. 5 mm: far above float noise, far below any real clearance.
+const TIE_TOLERANCE: float = 0.005
 ## Consecutive points closer than this (XZ, metres) count as one point.
 const REPEAT_TOLERANCE: float = 0.01
 ## Navigation layers queried. Must equal the region's navigation_layers (its default, 1):
@@ -33,45 +47,73 @@ const NAVIGATION_LAYERS: int = 1
 ## Path queries sent to the server since the scene started. Used by tests to show that
 ## nothing is queried while idle or while units walk.
 var _query_count: int = 0
+## Legs that needed the nearest-point search (the direct query did not reach the click).
+var _search_count: int = 0
+## Candidate lists built. One per distinct target: a group sharing a click reuses it.
+var _build_count: int = 0
 var _last_rejection: String = ""
 
+## The candidate list of the last target, kept while the mesh, the region transform and the
+## target stay the same (planning is per click, never per frame).
+var _cache_mesh: NavigationMesh
+var _cache_transform: Transform3D
+var _cache_target: Vector2
+var _cache_candidates: Array[WalkableProjection.Candidate] = []
 
-## The path of one leg, as ground points: the real origin first, then the corners and the
-## walkable point reached. Empty if the leg is rejected; get_last_rejection() says why.
-func plan(from: Vector3, to: Vector3) -> PackedVector3Array:
+
+## Plans one leg from `from` to `to` (world points) and resolves the destination.
+## The result is EXACT, ADJUSTED or REJECTED; see LegResult.
+func plan(from: Vector3, to: Vector3) -> LegResult:
 	_last_rejection = ""
+	var queries_before: int = _query_count
 	if not from.is_finite() or not to.is_finite():
-		return _reject("a coordinate is not finite")
+		return _reject(from, to, "a coordinate is not finite", queries_before)
 	if provider == null or ground == null:
-		return _reject("the planner has no provider or no ground assigned")
+		return _reject(from, to, "the planner has no provider or no ground assigned", queries_before)
+	if not ground.contains_point(to):
+		return _reject(from, to, "the requested point %s is outside the ground" % to, queries_before)
 	if not provider.is_ready():
-		return _reject(provider.get_problem())
+		return _reject(from, to, provider.get_problem(), queries_before)
+	var region: NavigationRegion3D = provider.region
+	if not region.global_transform.basis.is_equal_approx(Basis.IDENTITY):
+		return _reject(from, to, "the navigation region is rotated or scaled", queries_before)
 
-	_query_count += 1
-	var raw: PackedVector3Array = NavigationServer3D.map_get_path(
-		provider.get_map(), from, to, true, NAVIGATION_LAYERS
-	)
-	if raw.is_empty():
-		return _reject("the navigation server returned no path")
-	for point: Vector3 in raw:
+	# 1. The server's own path to the requested point.
+	var direct: PackedVector3Array = _query(from, to)
+	if direct.is_empty():
+		return _reject(from, to, "the navigation server found no path from %s" % from, queries_before)
+	for point: Vector3 in direct:
 		if not point.is_finite():
-			return _reject("the navigation server returned a point that is not finite")
-
-	var start_gap: float = _xz_distance(raw[0], from)
+			return _reject(from, to, "the navigation server returned a point that is not finite", queries_before)
+	var start_gap: float = _xz_distance(direct[0], from)
 	if start_gap > ORIGIN_TOLERANCE:
-		return _reject("the origin %s is %.2f m off the walkable mesh" % [from, start_gap])
-	var end_gap: float = _xz_distance(raw[-1], to)
-	if end_gap > DESTINATION_TOLERANCE:
-		return _reject("the destination %s is blocked or unreachable: the path stops %.2f m short"
-			% [to, end_gap])
+		return _reject(from, to, "the origin %s is %.2f m off the walkable mesh" % [from, start_gap],
+			queries_before)
+	if path_reaches(direct, from, to, EXACT_TOLERANCE):
+		return LegResult.exact(from, to, _ground_path(from, direct), _query_count - queries_before)
 
-	# The real origin is the first point, not the server's nearby one: the unit starts
-	# exactly where it stands.
-	var path := PackedVector3Array()
-	path = append_distinct(path, ground.get_surface_point(from))
-	for index: int in range(1, raw.size()):
-		path = append_distinct(path, ground.get_surface_point(raw[index]))
-	return path
+	# 2. The requested point is not reachable from here: the nearest reachable walkable point.
+	if not WalkableProjection.is_flat(region.navigation_mesh):
+		return _reject(from, to, "the navigation mesh has more than one level; not supported",
+			queries_before)
+	_search_count += 1
+	var chosen: WalkableProjection.Candidate = null
+	var chosen_path := PackedVector3Array()
+	for candidate: WalkableProjection.Candidate in _candidates_for(to):
+		if chosen != null and candidate.get_distance() > chosen.get_distance() + TIE_TOLERANCE:
+			break
+		var point: Vector3 = candidate.get_point()
+		var verified: PackedVector3Array = _query(from, point)
+		if not path_reaches(verified, from, point, EXACT_TOLERANCE):
+			continue
+		# Sorted by distance, so a later verified candidate is never nearer. Within the tie
+		# band, the smaller X, then Z, wins.
+		if chosen == null or _xz_before(point, chosen.get_point()):
+			chosen = candidate
+			chosen_path = verified
+	if chosen == null:
+		return _reject(from, to, "no walkable point is reachable from %s" % from, queries_before)
+	return LegResult.adjusted(from, to, _ground_path(from, chosen_path), _query_count - queries_before)
 
 
 ## Why the last plan() was rejected, in one sentence. Empty after an accepted plan.
@@ -79,8 +121,42 @@ func get_last_rejection() -> String:
 	return _last_rejection
 
 
+## Path queries sent to the server since the scene started (direct and nearest-point checks).
 func get_query_count() -> int:
 	return _query_count
+
+
+## Legs that needed the nearest-point search since the scene started.
+func get_search_count() -> int:
+	return _search_count
+
+
+## Candidate lists built since the scene started. A group sharing one click builds one.
+func get_build_count() -> int:
+	return _build_count
+
+
+## The leg whose effective point is nearest its requested point (XZ), chosen for the one
+## group marker. Ties within TIE_TOLERANCE go to the smaller X, then the smaller Z. Null for an
+## empty list.
+static func pick_nearest_effective(legs: Array[LegResult]) -> LegResult:
+	var best: LegResult = null
+	for leg: LegResult in legs:
+		if best == null or _nearer_effective(leg, best):
+			best = leg
+	return best
+
+
+## True if a server path really goes from `from` to `to`: non-empty, finite, starts within
+## ORIGIN_TOLERANCE of the origin and ends within `tolerance` of the target (XZ). A partial
+## path, which stops short of the target, does not pass, however long it is.
+static func path_reaches(path: PackedVector3Array, from: Vector3, to: Vector3, tolerance: float) -> bool:
+	if path.is_empty():
+		return false
+	for point: Vector3 in path:
+		if not point.is_finite():
+			return false
+	return _xz_distance(path[0], from) <= ORIGIN_TOLERANCE and _xz_distance(path[-1], to) <= tolerance
 
 
 ## Appends a point unless it repeats the last one (XZ, within REPEAT_TOLERANCE). Returns
@@ -91,9 +167,56 @@ static func append_distinct(path: PackedVector3Array, point: Vector3) -> PackedV
 	return path
 
 
-func _reject(reason: String) -> PackedVector3Array:
+## The candidates for `target`: built once per target, mesh and region transform.
+func _candidates_for(target: Vector3) -> Array[WalkableProjection.Candidate]:
+	var region: NavigationRegion3D = provider.region
+	var mesh: NavigationMesh = region.navigation_mesh
+	var xz := Vector2(target.x, target.z)
+	if is_same(mesh, _cache_mesh) and region.global_transform == _cache_transform and xz == _cache_target:
+		return _cache_candidates
+	_build_count += 1
+	_cache_mesh = mesh
+	_cache_transform = region.global_transform
+	_cache_target = xz
+	_cache_candidates = WalkableProjection.build_candidates(mesh, region.global_transform, xz)
+	return _cache_candidates
+
+
+## One path query, counted.
+func _query(from: Vector3, to: Vector3) -> PackedVector3Array:
+	_query_count += 1
+	return NavigationServer3D.map_get_path(provider.get_map(), from, to, true, NAVIGATION_LAYERS)
+
+
+## The ground path of a verified server path: the real origin first, then the corners and the end.
+func _ground_path(from: Vector3, raw: PackedVector3Array) -> PackedVector3Array:
+	var path := PackedVector3Array()
+	path = append_distinct(path, ground.get_surface_point(from))
+	for index: int in range(1, raw.size()):
+		path = append_distinct(path, ground.get_surface_point(raw[index]))
+	return path
+
+
+func _reject(from: Vector3, to: Vector3, reason: String, queries_before: int) -> LegResult:
 	_last_rejection = reason
-	return PackedVector3Array()
+	return LegResult.rejected(from, to, reason, _query_count - queries_before)
+
+
+## True if `a` is nearer than `b` to the request, with ties (within TIE_TOLERANCE) decided by X then Z.
+static func _nearer_effective(a: LegResult, b: LegResult) -> bool:
+	var distance_a: float = a.get_distance()
+	var distance_b: float = b.get_distance()
+	if absf(distance_a - distance_b) > TIE_TOLERANCE:
+		return distance_a < distance_b
+	return _xz_before(a.get_effective_point(), b.get_effective_point())
+
+
+## Tie order of two points: the smaller X first; if the X values are within TIE_TOLERANCE,
+## the smaller Z first.
+static func _xz_before(a: Vector3, b: Vector3) -> bool:
+	if absf(a.x - b.x) > TIE_TOLERANCE:
+		return a.x < b.x
+	return a.z < b.z
 
 
 static func _xz_distance(a: Vector3, b: Vector3) -> float:

@@ -2,6 +2,94 @@
 
 Durable decisions and measurements for the navigation work. Status of each stage: `docs/PROJECT_STATUS.md`.
 
+## M04.3: nearest reachable destinations (lab and planner; F5 stays straight)
+
+**Policy.** Per recipient, from its own origin, measured in XZ from the click:
+- **EXACT**: the server's path from the origin ends at the click (within 0.01 m). A valid target behind a
+  wall is reached exactly, by the way around the wall. The direct segment crossing a wall does not matter.
+- **ADJUSTED**: the click is inside a solid, on the eroded margin of a wall or the map edge, or on an island
+  the origin cannot reach. The unit goes to the nearest walkable point it can reach.
+- **REJECTED**: nothing changes. Non-finite or outside the Ground (before any query); map not ready or
+  unsupported (rotated region, several levels); origin not on the walkable mesh (no teleport); no reachable
+  point at all. Refused for the unit's own orders: a unit keeps its route.
+- No preference for a faster, dry or road route. No mud, weather or destructibility weights. Shift waypoints
+  stay where the player put them.
+
+**Why a click behind a wall differs from a click inside one.** Behind the wall the click is walkable, so the
+server finds a complete path around it: EXACT. Inside a solid the click is not walkable; the nearest walkable
+point may lie on the near side of the wall, which the server's path from the origin cannot reach without
+going around. The planner therefore measures candidates on the walkable mesh, not on the visible wall, and
+only accepts a candidate the unit can really reach.
+
+**Method (one flat mesh, one level).**
+1. Direct query `map_get_path(origin, click)`. Accepted as EXACT only if it really ends at the click.
+2. Otherwise the candidates: the nearest point of every baked polygon to the click (exact: the point itself
+   if inside the convex polygon, else its nearest edge point). Duplicates removed (0.1 mm grid). Sorted by
+   distance, then ascending X, then Z.
+3. Candidates are checked in that order, each with its own path query from the origin. A path is accepted
+   only if it starts within 0.25 m of the origin and ends within 0.01 m of the candidate. A partial path is
+   never accepted. The search stops after the first verified candidate, and any candidate within 5 mm of it
+   is a tie: the smaller X wins, then the smaller Z.
+4. The verified path goes to the queue as it is. There is no second query for execution.
+
+The candidate list depends only on the click and the mesh, so a group sharing one click builds it once.
+It is kept until the target, the mesh or the region transform changes. Nothing is computed per frame.
+
+**Tolerances (XZ, metres).**
+| Constant | Value | What it is |
+|---|---|---|
+| `ORIGIN_TOLERANCE` | 0.25 | origin to the server's first point (same as M04.2) |
+| `EXACT_TOLERANCE` | 0.01 | numerical error: end of an exact path, and of a verified candidate |
+| `TIE_TOLERANCE` | 0.005 | distances (or X values) this close are a tie |
+| `REPEAT_TOLERANCE` | 0.01 | consecutive points closer than this count as one |
+Rasterized clearance (the 0.75 m erosion, the 0.25 m bake grid) is far larger than these. It is checked only
+in the tests, against the analytic offsets of the footprints, with one cell (0.25 m) of tolerance.
+
+**Group marker and endpoints.** One group acceptance per command (`command_accepted`, unchanged). One marker
+per move (`move_accepted(command, marker_point)`), at the effective point of the accepting unit nearest the
+click; ties by X, then Z. Each unit keeps its own endpoint in its OrderQueue. No marker for a rejected move
+or for Stop.
+
+**Measured (headless, lab and analytic meshes; the test prints the table)**
+
+| Case | Requested XZ | Origin | Effective XZ | Distance | Outcome | Path queries |
+|---|---|---|---|---|---|---|
+| Courtyard click, from outside | (-19, 15) | (0, -2) | (-14.25, 15) | 4.75 m | ADJUSTED | 4 |
+| Courtyard click, from inside | (-19, 15) | (-25, 12) | (-19, 15) | 0.00 m | EXACT | 1 |
+| Shed centre (tie: two faces at 3.75 m) | (24, -20) | (0, -2) | (24, -23.75) | 3.75 m | ADJUSTED | 3 |
+| Shed, off centre | (21, -18.5) | (0, -2) | (19.25, -18.5) | 1.75 m | ADJUSTED | 2 |
+| Thin wall, middle (tie: two faces at 1.75 m) | (12, 0) | (0, -2) | (10.25, 0) | 1.75 m | ADJUSTED | 3 |
+| Map edge margin | (49.9, 0) | (0, -2) | (49.25, 0) | 0.65 m | ADJUSTED | 2 |
+| Group of 3, one click, one marker | (-19.5, 15) | inside, two outside | 0 / 5.25 / 5.25 m | 0.00 m (marker) | EXACT + 2 ADJUSTED | 9 in total |
+| Ring tie (four points at 1.00 m) | (5, 5) | (1, 5) | (4, 5) | 1.00 m | ADJUSTED | — (synthetic) |
+| Two islands, origin on the gap's far side | (11, 5) | (15, 5) | (12.5, 5) | 1.50 m | ADJUSTED | — (synthetic) |
+
+Synthetic meshes (no bake, exact answers): the islands A = [0,10]² and B = [12.5,20]×[0,10]; the ring of eight
+squares around the hole [4,6]². They check corners, a point on the walkable boundary, a click inside the
+other island, an origin on the edge (a one-point path), invalid starts, NaN, infinity, outside the ground,
+the raw partial path (not accepted), one click with two islands, and repeatability.
+
+**Limits (M04.3)**
+- One flat level only. A multi-level mesh is refused (`WalkableProjection.is_flat()`), not guessed.
+- A candidate that the server cannot verify within 0.01 m is skipped, so the answer can be the next verified
+  candidate. No test gave a wrong answer (boundary points, corners, ties), so no probing inward was added. A
+  skipped candidate that ties with the answer would not show in the result; that is the residual risk.
+- The map is static: no rebake and no execution-time invalidation. A future rebake must clear the cache and
+  invalidate queued plans (M04 scope excludes it).
+- Route lines still join the destinations with straight lines until M04.4.
+- No unit-specific passability, no formations, no local avoidance, no squads.
+
+**Files**
+- `scripts/navigation/move_planner.gd`: `plan()` returns a `LegResult`; the constants above; the cache.
+- `scripts/navigation/leg_result.gd`: outcome, origin, requested point, effective point, path, distance,
+  reason and query count.
+- `scripts/navigation/walkable_projection.gd`: the nearest point of a convex polygon; the sorted candidates.
+- `scripts/command_dispatcher.gd`: plans every recipient, applies the accepted legs, emits `move_accepted`.
+- `scripts/move_confirmation.gd`: one marker per move, at the marker point.
+- `scripts/mover.gd`: `get_destination()`, so a test can check that the queue and the Mover agree.
+- `tests/test_path_following.gd`: the M04.2 suite, with the M04.3 checks (analytic lab cases, group, the
+  adjusted-then-stop flow, synthetic islands and ring).
+
 ## M04.2: path following (built in the lab; F5 stays straight)
 
 **Flow.** `CommandDispatcher.submit()` plans each recipient's leg before it accepts anything:
@@ -19,17 +107,18 @@ the mover reports arrival. Nothing else queries the server: not per frame, per r
 - `scripts/order_queue.gd`: one list of `PlannedOrder` (command + path). Stop, replace and cancel drop the
   old path before anything is announced.
 - `scripts/mover.gd`: walks one path. Owns only the progress.
-- `tests/test_path_following.gd`: the M04.2 suite (117 checks, headless).
+- `tests/test_path_following.gd`: the M04.2 and M04.3 suite (246 checks, headless).
 
 **Rules (measured or chosen)**
 - Units: metres and seconds. Tolerances compare XZ only: origin 0.25 m, destination 0.25 m (one cell),
   consecutive points 0.01 m. The path's heights come from `Ground.get_surface_point`.
-- A leg is accepted only if: the server's path starts within 0.25 m of the real origin; it ends within
-  0.25 m of the requested point; every coordinate is finite. Off-mesh origins, blocked destinations,
-  partial paths and missing or unsynchronized maps are refused. Refused means nothing changes.
+- M04.2 rules, kept in M04.3 except where marked: the server's path starts within 0.25 m of the real origin;
+  every coordinate is finite; partial paths and missing or unsynchronized maps are refused. Refused means nothing
+  changes. **Changed in M04.3:** a blocked destination is no longer refused; it is adjusted to the nearest
+  reachable point (see above), and the destination tolerance is now 0.01 m for EXACT.
 - The first point of a plan is the real origin, not the server's nearby point, so a unit never jumps.
-- A click up to 0.25 m off the walkable area is accepted; the unit stops at the walkable point it
-  reached. The wall face itself (0.75 m off the walkable area) is refused.
+- **Superseded in M04.3:** a click 0.25 m off the walkable area used to be accepted at the walkable point the
+  unit reached; now it is ADJUSTED to the nearest point, and a click on a wall face is adjusted too.
 - Mover: one budget per step (speed × multiplier × delta), spent across the corners of one order. Each
   corner is reached exactly, its distance subtracted. Zero-length corners cost nothing and divide nothing.
   The rest of a step after an order's last point is dropped: the next order starts at the next step.
@@ -47,8 +136,7 @@ the mover reports arrival. Nothing else queries the server: not per frame, per r
   end, three completions at the predicted steps, every step on the geometry (worst error < 0.001 m).
 
 **Limits (M04.2), resolved later**
-- Blocked destinations are refused. M04.3 chooses the nearest physically reachable point for each order
-  origin, as the final policy. Until then a click inside a solid or behind a wall does nothing.
+- Resolved in M04.3: blocked destinations go to the nearest physically reachable point for each origin.
 - Route lines are still straight chords between destinations (intent, not the path). M04.4 draws the
   routed paths. The lab's notice says so.
 - F5 (main.tscn) still moves in straight lines by design; it has no walls. The game's real move path

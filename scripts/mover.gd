@@ -76,6 +76,14 @@ func is_moving() -> bool:
 	return _moving
 
 
+## Where the walk ends: the last point of the active path. Idle: where the entity stands.
+## OrderQueue's accepted order must agree with this (tested).
+func get_destination() -> Vector3:
+	if not _moving:
+		return entity.global_position
+	return _path[-1]
+
+
 ## move_speed with the developer multiplier applied. Read again on every step, so a
 ## change also affects a unit that is already moving.
 func get_effective_speed() -> float:

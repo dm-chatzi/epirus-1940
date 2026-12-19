@@ -36,6 +36,7 @@ ground = NodePath("../Main/Ground")
 offset_left = 12.0
 offset_top = 12.0
 offset_right = 640.0
-offset_bottom = 60.0
+offset_bottom = 84.0
 text = "NAVIGATION LAB: moves follow navigation paths around the obstacles.
+A click inside an obstacle goes to the nearest point the unit can reach.
 Route lines still join the destinations with straight lines (intent only) until M04.4."

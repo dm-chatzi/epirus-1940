@@ -1,6 +1,7 @@
 extends "res://tests/test_base.gd"
-## Automated tests for path following (M04.2): planned paths, the Mover along them, the
-## dispatcher's accept and reject rules, the lab's wiring and the F5 control.
+## Automated tests for path following (M04.2) and reachable destinations (M04.3): planned paths,
+## the Mover along them, the dispatcher's accept and reject rules, nearest reachable points on the
+## lab and on analytic meshes, group markers, the lab's wiring and the F5 control.
 ## Run: <godot console exe> --headless --path . --script res://tests/test_path_following.gd
 ##
 ## Movement is stepped by hand with Mover.advance() where exactness matters. Each expected
@@ -31,9 +32,31 @@ const IN_SHED: Vector3 = Vector3(24, 0, -20)
 const WEST_OF_WALL: Vector3 = Vector3(-4, 0, 10)
 const EAST_OF_WALL: Vector3 = Vector3(20, 0, 12)
 
+# M04.3: nearest reachable destinations. Lab expectations are analytic: the footprints offset by
+# the erosion (0.75 m), checked within one navigation cell because the bake works on a 0.25 m grid.
+const RASTER_TOLERANCE: float = 0.25
+## Synthetic meshes have no bake: only float noise is tolerated.
+const EXACT_EPSILON: float = 0.01
+const COURTYARD_CLICK: Vector3 = Vector3(-19, 0, 15)
+const COURTYARD_EAST_FACE: Vector3 = Vector3(-14.25, 0, 15)
+const INSIDE_COURTYARD: Vector3 = Vector3(-25, 0, 12)
+const COURTYARD_EXIT_CLICK: Vector3 = Vector3(-10, 0, 15)
+const COURTYARD_EAST_INSIDE: Vector3 = Vector3(-17.75, 0, 15)
+const SHED_CENTRE: Vector3 = Vector3(24, 0, -20)
+const SHED_NORTH_FACE: Vector3 = Vector3(24, 0, -16.25)
+const SHED_SOUTH_FACE: Vector3 = Vector3(24, 0, -23.75)
+const SHED_OFF_CENTRE: Vector3 = Vector3(21, 0, -18.5)
+const SHED_WEST_FACE: Vector3 = Vector3(19.25, 0, -18.5)
+const WALL_FACE_WALKABLE: Vector3 = Vector3(13.75, 0, 0)
+const WALL_WEST_FACE: Vector3 = Vector3(10.25, 0, 0)
+const MAP_EDGE_CLICK: Vector3 = Vector3(49.9, 0, 0)
+const MAP_EDGE_WALKABLE: Vector3 = Vector3(49.25, 0, 0)
+
 var _lab: NavigationLab
 var _rects: Array[Rect2] = []
 var _shared_settings: DebugSettings
+## One row per planned case, printed at the end of the M04.3 tests (the report table).
+var _fixture_rows: PackedStringArray = []
 
 
 func _run() -> void:
@@ -64,7 +87,13 @@ func _run() -> void:
 	await _test_late_spawn_and_visual_free()
 	await _test_stop_while_navigation_is_unavailable()
 	_test_query_count()
+	_test_reachable_lab()
+	_test_group_marker_and_endpoints()
+	_test_adjusted_waypoint_then_stop()
+	_print_fixture_table()
 	await _close_lab(_lab)
+	await _test_reachable_synthetic_islands()
+	await _test_reachable_synthetic_tie()
 
 
 # --- Mover, without navigation ---
@@ -278,6 +307,8 @@ func _test_planned_paths() -> void:
 	var length: float = NavGeo.path_length(path)
 	_check(_near_xz(path[0], ORIGIN), "the plan starts at the real origin")
 	_check(_near_xz(path[-1], BEHIND_WALL), "the plan ends at the requested point")
+	_check(_queue_of(unit).mover.get_destination() == path[-1],
+		"the accepted order and the Mover agree on the destination")
 	_check(length > 22.0 + 3.0, "the plan goes around the wall (%.2f m)" % length)
 	_check(NavGeo.path_clearance(path, _rects) >= NavigationProfile.CAPSULE_RADIUS,
 		"the plan keeps a capsule radius from every solid")
@@ -293,10 +324,18 @@ func _test_planned_paths() -> void:
 		"the near point ends on the walkable side and the wall is not cut (ends at x %.2f)" % near_path[-1].x)
 	_queue_entity_clear(near_face)
 
-	_check(_lab.commands.submit(MoveCommand.new(WALL_FACE, REPLACE), [unit]) == 0,
-		"a point on the wall face (0.75 m from walkable) is blocked and rejected")
-	_check(_lab.commands.submit(MoveCommand.new(IN_SHED, REPLACE), [unit]) == 0,
-		"a point inside the shed is blocked and rejected")
+	# M04.3 (changed): an in-map blocked point is adjusted to the nearest point the unit can
+	# reach, not rejected. The analytic cases are in _test_reachable_lab().
+	var face: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	_check(_lab.commands.submit(MoveCommand.new(WALL_FACE, REPLACE), [face]) == 1,
+		"a point on the wall face is adjusted and accepted (M04.3)")
+	_check(_near_xz_within(_planned(face)[0][-1], WALL_FACE_WALKABLE, RASTER_TOLERANCE),
+		"the wall face goes to the walkable point beside it (%s)" % _planned(face)[0][-1])
+	_check(_lab.commands.submit(MoveCommand.new(IN_SHED, REPLACE), [face]) == 1,
+		"a point inside the shed is adjusted and accepted (M04.3)")
+	_check(_near_either_xz(_planned(face)[0][-1], SHED_NORTH_FACE, SHED_SOUTH_FACE, RASTER_TOLERANCE),
+		"the shed centre goes to one of its two nearest faces (%s)" % _planned(face)[0][-1])
+	_free_entity(face)
 	_check(_lab.commands.submit(MoveCommand.new(Vector3(NAN, 0, 0), REPLACE), [unit]) == 0,
 		"a NaN destination is rejected before planning")
 	_check(_lab.commands.submit(MoveCommand.new(Vector3(60, 0, 0), REPLACE), [unit]) == 0,
@@ -319,18 +358,26 @@ func _test_planned_paths() -> void:
 		_free_entity(entity)
 
 
-## Rejected orders leave active orders, progress and markers untouched.
+## Rejected orders leave active orders, progress and markers untouched. Only requests that are
+## not finite or lie outside the ground are refused here. A blocked point inside the map is
+## adjusted now (M04.3), so it is no longer a rejection.
 func _test_rejections_keep_orders() -> void:
 	var unit := _bare_unit_in_lab(_lab, ORIGIN)
 	_lab.commands.submit(MoveCommand.new(BEHIND_WALL, REPLACE), [unit])
 	var before: Array[PackedVector3Array] = _planned(unit)
 	var end_before: Vector3 = unit.global_position
-	_check(_lab.commands.submit(MoveCommand.new(IN_SHED, REPLACE), [unit]) == 0,
-		"a blocked replacement is rejected")
-	_check(_lab.commands.submit(MoveCommand.new(IN_SHED, APPEND), [unit]) == 0,
-		"a blocked append is rejected")
+	var queries_before: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(Vector3(NAN, 0, 6), REPLACE), [unit]) == 0,
+		"a NaN replacement is rejected")
+	_check(_lab.commands.submit(MoveCommand.new(Vector3(NAN, 0, 6), APPEND), [unit]) == 0,
+		"a NaN append is rejected")
+	_check(_lab.commands.submit(MoveCommand.new(Vector3(60, 0, 6), REPLACE), [unit]) == 0,
+		"an outside replacement is rejected")
+	_check(_lab.commands.submit(MoveCommand.new(Vector3(60, 0, 6), APPEND), [unit]) == 0,
+		"an outside append is rejected")
 	_check(_planned(unit) == before, "the rejected orders leave the valid route unchanged")
 	_check(unit.global_position == end_before, "and the unit has not moved")
+	_check(_lab.planner.get_query_count() == queries_before, "rejected before planning: no path query")
 	_queue_entity_clear(unit)
 	_free_entity(unit)
 
@@ -698,6 +745,8 @@ func _test_stop_while_navigation_is_unavailable() -> void:
 	_check(not _lab.provider.is_ready(), "the region is disabled, so the map is unavailable")
 	_check(_lab.commands.submit(MoveCommand.new(BEHIND_WALL, APPEND), [unit]) == 0,
 		"while the map is unavailable, a move is refused")
+	_check(_lab.commands.submit(MoveCommand.new(COURTYARD_CLICK, REPLACE), [unit]) == 0,
+		"while the map is unavailable, a blocked click is refused too (no adjustment without a map)")
 	_check(_planned(unit) == kept, "and the existing plan is kept")
 	_check(_lab.commands.submit(StopCommand.new(), [unit]) == 1 and _queue_of(unit).is_idle(),
 		"stop still works while the map is unavailable")
@@ -717,6 +766,338 @@ func _test_query_count() -> void:
 		unit.get_node("Mover").advance(STEP)
 	_check(_lab.planner.get_query_count() == idle_count, "walking queries no path")
 	_free_entity(unit)
+
+
+# --- M04.3: nearest reachable destinations (lab, analytic expectations) ---
+
+## Each in-map blocked click resolves to the nearest walkable point this unit can reach. The
+## expectations are the footprints offset by the erosion; the tolerance is one navigation cell.
+func _test_reachable_lab() -> void:
+	var outside: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var searches: int = _lab.planner.get_search_count()
+	var queries: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(COURTYARD_CLICK, REPLACE), [outside]) == 1,
+		"a click inside the closed courtyard is accepted from outside")
+	var end: Vector3 = _planned(outside)[0][-1]
+	_check(_near_xz_within(end, COURTYARD_EAST_FACE, RASTER_TOLERANCE),
+		"from outside it goes to the east face of the courtyard (%s)" % end)
+	var exterior: Array[Vector3] = [COURTYARD_EAST_FACE, Vector3(-19, 0, 6.25), Vector3(-19, 0, 23.75),
+		Vector3(-31.75, 0, 15)]
+	var nearest_exterior: Vector3 = _nearest_xz(COURTYARD_CLICK, exterior)
+	_check(_near_xz_within(end, nearest_exterior, RASTER_TOLERANCE),
+		"that is the nearest outside point of the eroded walls (analytic %s)" % nearest_exterior)
+	_check(absf(_xz_gap(end, COURTYARD_CLICK) - 4.75) <= RASTER_TOLERANCE,
+		"the distance from the click is 4.75 m within one cell (%.2f m)" % _xz_gap(end, COURTYARD_CLICK))
+	_check(_lab.planner.get_search_count() == searches + 1,
+		"the blocked click needed the nearest-point search, once")
+	_fixture_row("Courtyard click, from outside", COURTYARD_CLICK, ORIGIN, end, "ADJUSTED",
+		_lab.planner.get_query_count() - queries)
+	_check(_lab.planner.get_query_count() - queries > 1,
+		"the closest walkable points inside the courtyard were checked and refused (%d queries)" % (
+			_lab.planner.get_query_count() - queries))
+	_free_entity(outside)
+
+	# From inside the closed courtyard: the courtyard itself is reachable, the outside is not.
+	var inside: Node3D = _bare_unit_in_lab(_lab, INSIDE_COURTYARD)
+	searches = _lab.planner.get_search_count()
+	_check(_lab.commands.submit(MoveCommand.new(COURTYARD_CLICK, REPLACE), [inside]) == 1,
+		"a click inside the courtyard, from inside, is accepted")
+	_check(_near_xz_within(_planned(inside)[0][-1], COURTYARD_CLICK, EXACT_EPSILON),
+		"a reachable point inside is reached exactly")
+	_check(_lab.planner.get_search_count() == searches, "an exact leg needs no nearest-point search")
+	_fixture_row("Courtyard click, from inside", COURTYARD_CLICK, INSIDE_COURTYARD, COURTYARD_CLICK,
+		"EXACT", 1)
+	_check(_lab.commands.submit(MoveCommand.new(COURTYARD_EXIT_CLICK, REPLACE), [inside]) == 1,
+		"a click outside the courtyard, from inside, is accepted")
+	end = _planned(inside)[0][-1]
+	_check(_near_xz_within(end, COURTYARD_EAST_INSIDE, RASTER_TOLERANCE)
+		and end.x < -15.0, "from inside it goes to the inner east wall, not through it (%s)" % end)
+	_free_entity(inside)
+
+	# Shed centre: two faces are equally near (3.75 m). The result is one of them, by the tie rule.
+	var shed: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var shed_queries: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(SHED_CENTRE, REPLACE), [shed]) == 1,
+		"the centre of the solid shed is accepted")
+	end = _planned(shed)[0][-1]
+	_check(_near_either_xz(end, SHED_NORTH_FACE, SHED_SOUTH_FACE, RASTER_TOLERANCE),
+		"the shed centre goes to one of its two nearest faces (%s)" % end)
+	_check(absf(_xz_gap(end, SHED_CENTRE) - 3.75) <= RASTER_TOLERANCE,
+		"that face is 3.75 m from the centre within one cell (%.2f m)" % _xz_gap(end, SHED_CENTRE))
+	_fixture_row("Shed centre", SHED_CENTRE, ORIGIN, end, "ADJUSTED", _lab.planner.get_query_count() - shed_queries)
+	_free_entity(shed)
+
+	# Off-centre footprint point: one nearest face (the west one, 1.75 m away).
+	var off: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var off_queries: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(SHED_OFF_CENTRE, REPLACE), [off]) == 1,
+		"a point inside the shed, off its centre, is accepted")
+	end = _planned(off)[0][-1]
+	_check(_near_xz_within(end, SHED_WEST_FACE, RASTER_TOLERANCE),
+		"off-centre, it goes to the west face, the nearest one (%s)" % end)
+	_fixture_row("Shed, off centre", SHED_OFF_CENTRE, ORIGIN, end, "ADJUSTED",
+		_lab.planner.get_query_count() - off_queries)
+	_free_entity(off)
+
+	# A click in the middle of the long (thin, 2 m) wall: both faces are 1.75 m away. The tie goes to
+	# the smaller X, the west face, which the unit reaches directly from the origin.
+	var middle: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var middle_before: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(WALL_CENTRE, REPLACE), [middle]) == 1,
+		"a click in the middle of the thin wall is accepted")
+	end = _planned(middle)[0][-1]
+	_check(_near_xz_within(end, WALL_WEST_FACE, RASTER_TOLERANCE),
+		"the wall's two faces tie at 1.75 m: the smaller X, the west face (%s)" % end)
+	_fixture_row("Thin wall, middle", WALL_CENTRE, ORIGIN, end, "ADJUSTED",
+		_lab.planner.get_query_count() - middle_before)
+	# Walked to the end in bounded steps, on its path, clear of the wall, arriving once.
+	var middle_queue: OrderQueue = _queue_of(middle)
+	var middle_path: PackedVector3Array = _planned(middle)[0]
+	var arrivals: Array[int] = [0]
+	middle_queue.order_completed.connect(func(_order: MoveCommand) -> void: arrivals[0] += 1)
+	var walk_steps: int = _run_until_idle(middle_queue, middle_queue.mover)
+	_check(walk_steps < 5000 and arrivals[0] == 1, "the leg ends in bounded steps, with one completion (%d steps)" % walk_steps)
+	_check(_near_xz_within(middle.global_position, end, POSITION_TOLERANCE) and _path_clear(middle_path),
+		"the unit stops at the chosen point, and its path keeps clear of the wall")
+	_free_entity(middle)
+
+	# The wall face (0.15 m inside the wall, 0.75 m from walkable): the walkable point beside it.
+	var face: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	_check(_lab.commands.submit(MoveCommand.new(WALL_FACE, REPLACE), [face]) == 1,
+		"a point on the long wall's face is accepted")
+	end = _planned(face)[0][-1]
+	_check(_near_xz_within(end, WALL_FACE_WALKABLE, RASTER_TOLERANCE),
+		"the face goes to the walkable side of the wall (%s)" % end)
+	_free_entity(face)
+
+	# Map edge: the in-bounds margin is eroded like a wall; outside the ground nothing is queried.
+	var edge: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var edge_before: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(MAP_EDGE_CLICK, REPLACE), [edge]) == 1,
+		"a click on the map edge margin is accepted")
+	end = _planned(edge)[0][-1]
+	_check(_near_xz_within(end, MAP_EDGE_WALKABLE, RASTER_TOLERANCE),
+		"it goes to the walkable point 0.75 m inside the edge (%s)" % end)
+	_fixture_row("Map edge margin", MAP_EDGE_CLICK, ORIGIN, end, "ADJUSTED",
+		_lab.planner.get_query_count() - edge_before)
+	var edge_queries: int = _lab.planner.get_query_count()
+	_check(_lab.commands.submit(MoveCommand.new(Vector3(50.5, 0, 0), REPLACE), [edge]) == 0,
+		"a point just outside the map is rejected")
+	_check(_lab.planner.get_query_count() == edge_queries, "and nothing is queried for it")
+	_check(_planned(edge)[0][-1] == end, "the unit keeps its previous route")
+	_free_entity(edge)
+
+	# Height: every point of every path lies on the ground surface, the endpoint included.
+	var surface: float = _lab.ground.get_bounds().end.y
+	var heights_ok: bool = true
+	var sample: PackedVector3Array = _lab.planner.plan(ORIGIN, COURTYARD_CLICK).get_path()
+	for point: Vector3 in sample:
+		heights_ok = heights_ok and absf(point.y - surface) <= 0.000001
+	_check(not sample.is_empty() and heights_ok,
+		"every point of a resolved path is at the ground surface height")
+	var reached_again: LegResult = _lab.planner.plan(ORIGIN, COURTYARD_CLICK)
+	_check(reached_again.get_outcome() == LegResult.Outcome.ADJUSTED,
+		"the same click from the same origin gives the same outcome again")
+	_check(_near_xz_within(reached_again.get_effective_point(), COURTYARD_EAST_FACE, RASTER_TOLERANCE),
+		"and the same point (repeatable): %s" % reached_again.get_effective_point())
+
+
+## One click, several units: each resolves it from its own origin, one marker at the nearest
+## effective point, one candidate list for the group, and each unit keeps its own endpoint.
+func _test_group_marker_and_endpoints() -> void:
+	# A click no other test used, so its candidate list is built here, once.
+	var click := Vector3(-19.5, 0, 15)
+	var inside: Node3D = _bare_unit_in_lab(_lab, INSIDE_COURTYARD)
+	var outside_a: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var outside_b: Node3D = _bare_unit_in_lab(_lab, Vector3(-4, 0, -6))
+	var markers: Array[Vector3] = []
+	var listener := func(_command: MoveCommand, point: Vector3) -> void: markers.append(point)
+	var confirmation: Node = _lab.main.get_node("MoveConfirmation")
+	var markers_before: int = confirmation.get_child_count()
+	_lab.commands.move_accepted.connect(listener)
+	var builds: int = _lab.planner.get_build_count()
+	var queries: int = _lab.planner.get_query_count()
+	var accepted: int = _lab.commands.submit(MoveCommand.new(click, REPLACE),
+		[inside, outside_a, outside_b])
+	_lab.commands.move_accepted.disconnect(listener)
+	var group_queries: int = _lab.planner.get_query_count() - queries
+
+	_check(accepted == 3, "a mixed group of three takes the click (%d)" % accepted)
+	_check(markers.size() == 1, "one group acceptance gives one marker point (%d)" % markers.size())
+	_check(confirmation.get_child_count() == markers_before + 1, "and one marker is shown")
+	_check(markers.size() == 1 and _near_xz_within(markers[0], click, EXACT_EPSILON),
+		"the marker is at the endpoint nearest the click: the inside unit's (%s)" % [markers])
+	var end_inside: Vector3 = _planned(inside)[0][-1]
+	var end_a: Vector3 = _planned(outside_a)[0][-1]
+	var end_b: Vector3 = _planned(outside_b)[0][-1]
+	_check(_near_xz_within(end_inside, click, EXACT_EPSILON),
+		"the inside unit arrives at the click")
+	_check(_near_xz_within(end_a, COURTYARD_EAST_FACE, RASTER_TOLERANCE)
+		and _near_xz_within(end_b, COURTYARD_EAST_FACE, RASTER_TOLERANCE),
+		"both outside units arrive at the courtyard's east face, each from its own origin")
+	_check(_xz_gap(end_inside, end_a) > 4.0, "so the arrival points are separate (%.2f m apart)" % _xz_gap(end_inside, end_a))
+	_check(_lab.planner.get_build_count() == builds + 1,
+		"the candidate list was built once for the group, not per unit (%d builds)" % (
+			_lab.planner.get_build_count() - builds))
+	_fixture_row("Group: inside unit", click, INSIDE_COURTYARD, end_inside, "EXACT", "in group")
+	_fixture_row("Group: outside unit A", click, ORIGIN, end_a, "ADJUSTED", "in group")
+	_fixture_row("Group: outside unit B", click, Vector3(-4, 0, -6), end_b, "ADJUSTED", "in group")
+	_fixture_row("Group total (3 units, 1 click)", click, ORIGIN,
+		markers[0] if markers.size() == 1 else click, "one marker", group_queries)
+	_free_entity(inside)
+	_free_entity(outside_a)
+	_free_entity(outside_b)
+
+
+## The M04.3 flow: an adjusted waypoint, then an exact Shift waypoint from the corrected endpoint,
+## then X during the first detour. No later order starts, and no completion is announced.
+func _test_adjusted_waypoint_then_stop() -> void:
+	var unit: Node3D = _bare_unit_in_lab(_lab, ORIGIN)
+	var queue: OrderQueue = _queue_of(unit)
+	var mover: Mover = queue.mover
+	var completions: Array[int] = [0]
+	queue.order_completed.connect(func(_order: MoveCommand) -> void: completions[0] += 1)
+
+	_check(_lab.commands.submit(MoveCommand.new(COURTYARD_CLICK, REPLACE), [unit]) == 1,
+		"the first order, into the courtyard, is adjusted and accepted")
+	var corrected: Vector3 = _planned(unit)[0][-1]
+	var after: Vector3 = Vector3(-10, 0, 15)
+	_check(_lab.commands.submit(MoveCommand.new(after, APPEND), [unit]) == 1,
+		"a Shift waypoint after the corrected point is accepted")
+	_check(_planned(unit).size() == 2 and _near_xz_within(_planned(unit)[1][0], corrected, EXACT_EPSILON),
+		"the Shift order starts at the corrected endpoint, not at the requested click")
+	_check(_near_xz_within(_planned(unit)[1][-1], after, EXACT_EPSILON),
+		"and it ends exactly at its own point (%s)" % _planned(unit)[1][-1])
+	var first_path: PackedVector3Array = _planned(unit)[0]
+
+	# Walk into the first detour (bounded), staying on its path and clear of the solids.
+	var walked: Vector3 = unit.global_position
+	var steps: int = 0
+	var worst_gap: float = 0.0
+	while steps < 40:
+		mover.advance(STEP)
+		steps += 1
+		worst_gap = maxf(worst_gap, _polyline_gap(unit.global_position, first_path))
+	_check(worst_gap <= POSITION_TOLERANCE and completions[0] == 0 and queue.get_order_count() == 2,
+		"still walking the first order, on its path (worst %.5f m)" % worst_gap)
+	_check(_path_clear(first_path), "the first order's path keeps a capsule radius from every solid")
+	_check(unit.global_position.distance_to(walked) > 0.5, "and the unit has moved")
+
+	_check(_lab.commands.submit(StopCommand.new(), [unit]) == 1, "X is accepted during the first detour")
+	var stopped: Vector3 = unit.global_position
+	_check(queue.is_idle() and not mover.is_moving(), "X drops every order, the Shift one included")
+	for index: int in 30:
+		mover.advance(STEP)
+	_check(unit.global_position == stopped and completions[0] == 0,
+		"the unit stays where X stopped it, with no later order and no completion")
+	_free_entity(unit)
+
+
+# --- M04.3: synthetic meshes with exact answers (no bake) ---
+
+## Two islands A = [0, 10]^2 and B = [12.5, 20] x [0, 10], with a 2.5 m gap that has no polygon.
+func _test_reachable_synthetic_islands() -> void:
+	var world: Dictionary = _build_synthetic([_square(0, 0, 10, 10), _square(12.5, 0, 20, 10)])
+	var ready: bool = await _synthetic_ready(world, "islands")
+	if not ready:
+		_close_synthetic(world)
+		return
+	var planner: MovePlanner = world["planner"]
+	var dispatch: CommandDispatcher = world["dispatch"]
+	var provider: NavigationProvider = world["provider"]
+	var ground: Ground = world["ground"]
+	var a := Vector3(2, 0, 5)
+	var b := Vector3(15, 0, 5)
+	var tolerance: float = EXACT_EPSILON
+	_check_leg(planner, a, Vector3(-5, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(0, 0, 5), 5.0, tolerance,
+		"islands: west of A, the west edge")
+	_check_leg(planner, a, Vector3(-3, 0, -4), LegResult.Outcome.ADJUSTED, Vector3(0, 0, 0), 5.0, tolerance,
+		"islands: beyond a corner of A, the corner")
+	_check_leg(planner, a, Vector3(10, 0, 10), LegResult.Outcome.EXACT, Vector3(10, 0, 10), 0.0, tolerance,
+		"islands: the corner of A itself is exact")
+	_check_leg(planner, a, Vector3(14, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(10, 0, 5), 4.0, tolerance,
+		"islands: inside B, from A, goes to A's edge (B is unreachable)")
+	_check_leg(planner, b, Vector3(2, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(12.5, 0, 5), 10.5, tolerance,
+		"islands: from B, the same click goes to B's edge")
+	_check_leg(planner, a, Vector3(11, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(10, 0, 5), 1.0, tolerance,
+		"islands: in the gap, from A, A's edge")
+	_check_leg(planner, b, Vector3(11, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(12.5, 0, 5), 1.5, tolerance,
+		"islands: in the gap, from B, B's edge (another answer for the same click)")
+
+	# The origin is already the nearest point: a zero-length leg, still a valid order.
+	var on_edge: LegResult = _check_leg(planner, Vector3(10, 0, 5), Vector3(14, 0, 5),
+		LegResult.Outcome.ADJUSTED, Vector3(10, 0, 5), 4.0, tolerance, "islands: the origin is the nearest point")
+	_check(on_edge.is_accepted() and on_edge.get_path().size() == 1,
+		"islands: its path is one point, so the unit arrives at the next step")
+
+	# Invalid starts: inside the gap, and far off the mesh. Nothing is teleported.
+	_check_rejected(planner, Vector3(11, 0, 5), Vector3(2, 0, 5), "islands: origin in the gap")
+	_check_rejected(planner, Vector3(30, 0, 30), Vector3(2, 0, 5), "islands: origin far off the mesh")
+	var queries: int = planner.get_query_count()
+	_check_rejected(planner, a, Vector3(NAN, 0, 5), "islands: NaN destination")
+	_check_rejected(planner, a, Vector3(5, 0, INF), "islands: infinite destination")
+	_check_rejected(planner, a, Vector3(150, 0, 5), "islands: destination outside the ground")
+	_check(planner.get_query_count() == queries, "non-finite and outside requests make no path query")
+
+	# A non-empty partial path is not a proof: the server's path to B stops on A's edge.
+	var partial: PackedVector3Array = NavigationServer3D.map_get_path(
+		provider.get_map(), a, Vector3(14, 0, 5), true, MovePlanner.NAVIGATION_LAYERS)
+	_check(not partial.is_empty() and not MovePlanner.path_reaches(partial, a, Vector3(14, 0, 5), EXACT_EPSILON),
+		"islands: the server's partial path to B is not accepted as arrival (%d points)" % partial.size())
+
+	# One click, two islands: each unit goes to its own nearest point; one marker at the nearest.
+	var unit_a: Node3D = _make_bare_unit(world["viewport"], a).entity
+	var unit_b: Node3D = _make_bare_unit(world["viewport"], b).entity
+	var markers: Array[Vector3] = []
+	var listener := func(_command: MoveCommand, point: Vector3) -> void: markers.append(point)
+	dispatch.move_accepted.connect(listener)
+	var builds: int = planner.get_build_count()
+	_check(dispatch.submit(MoveCommand.new(Vector3(11, 0, 5), REPLACE), [unit_a, unit_b]) == 2,
+		"islands: both units take the click, each from its own island")
+	dispatch.move_accepted.disconnect(listener)
+	_check(_near_xz_within(_planned(unit_a)[0][-1], Vector3(10, 0, 5), EXACT_EPSILON)
+		and _near_xz_within(_planned(unit_b)[0][-1], Vector3(12.5, 0, 5), EXACT_EPSILON),
+		"islands: each unit keeps its own arrival point")
+	_check(markers.size() == 1 and _near_xz_within(markers[0], Vector3(10, 0, 5), EXACT_EPSILON),
+		"islands: one marker, at the arrival point nearest the click (%s)" % [markers])
+	_check(planner.get_build_count() == builds + 1, "islands: one candidate list for the group")
+
+	# Repeatable: the same leg twice gives the same answer.
+	var first: LegResult = planner.plan(a, Vector3(14, 0, 5))
+	var second: LegResult = planner.plan(a, Vector3(14, 0, 5))
+	_check(first.get_effective_point() == second.get_effective_point(), "islands: a repeated leg gives the same point")
+	_check(first.describe().contains("ADJUSTED") and first.describe().contains("queries"),
+		"islands: the diagnostic line names the outcome and the query count (%s)" % first.describe())
+	_check(first.get_effective_point().y == ground.get_surface_point(Vector3.ZERO).y,
+		"islands: the effective point is on the ground surface")
+	_close_synthetic(world)
+
+
+## A ring of eight squares around the hole [4, 6]^2. The four edges of the hole are equally near
+## a click in the hole: the tie goes to the smallest X, whichever side the unit comes from.
+func _test_reachable_synthetic_tie() -> void:
+	var cells: Array = [
+		_square(0, 0, 4, 4), _square(4, 0, 6, 4), _square(6, 0, 10, 4), _square(0, 4, 4, 6),
+		_square(6, 4, 10, 6), _square(0, 6, 4, 10), _square(4, 6, 6, 10), _square(6, 6, 10, 10),
+	]
+	var world: Dictionary = _build_synthetic(cells)
+	var ready: bool = await _synthetic_ready(world, "ring")
+	if not ready:
+		_close_synthetic(world)
+		return
+	var planner: MovePlanner = world["planner"]
+	var click := Vector3(5, 0, 5)
+	_check_leg(planner, Vector3(1, 0, 5), click, LegResult.Outcome.ADJUSTED, Vector3(4, 0, 5), 1.0, EXACT_EPSILON,
+		"tie: a click in the hole, from the west, goes to the smallest X")
+	_check_leg(planner, Vector3(9, 0, 5), click, LegResult.Outcome.ADJUSTED, Vector3(4, 0, 5), 1.0, EXACT_EPSILON,
+		"tie: the same click from the east goes to the same point")
+	_check_leg(planner, Vector3(5, 0, 9), click, LegResult.Outcome.ADJUSTED, Vector3(4, 0, 5), 1.0, EXACT_EPSILON,
+		"tie: and from the north")
+	_check_leg(planner, Vector3(1, 0, 5), Vector3(3, 0, 3), LegResult.Outcome.EXACT, Vector3(3, 0, 3), 0.0,
+		EXACT_EPSILON, "ring: a walkable point of the ring is reached exactly")
+	_check_leg(planner, Vector3(1, 0, 5), Vector3(-2, 0, 5), LegResult.Outcome.ADJUSTED, Vector3(0, 0, 5), 2.0,
+		EXACT_EPSILON, "ring: a point outside the ring goes to its outer edge")
+	_close_synthetic(world)
 
 
 # --- Helpers ---
@@ -859,6 +1240,135 @@ func _polyline_gap(point: Vector3, path: PackedVector3Array) -> float:
 
 func _near_xz(a: Vector3, b: Vector3) -> bool:
 	return NavGeo.xz(a).distance_to(NavGeo.xz(b)) <= POSITION_TOLERANCE
+
+
+func _near_xz_within(a: Vector3, b: Vector3, tolerance: float) -> bool:
+	return _xz_gap(a, b) <= tolerance
+
+
+func _near_either_xz(point: Vector3, first: Vector3, second: Vector3, tolerance: float) -> bool:
+	return _near_xz_within(point, first, tolerance) or _near_xz_within(point, second, tolerance)
+
+
+func _xz_gap(a: Vector3, b: Vector3) -> float:
+	return NavGeo.xz(a).distance_to(NavGeo.xz(b))
+
+
+## The point of `options` nearest `point` (XZ). `options` must not be empty.
+func _nearest_xz(point: Vector3, options: Array[Vector3]) -> Vector3:
+	var best: Vector3 = options[0]
+	for option: Vector3 in options:
+		if _xz_gap(point, option) < _xz_gap(point, best):
+			best = option
+	return best
+
+
+## Adds one row of the report table: requested, origin, effective, distance, outcome, queries.
+## `queries` is a number, or a short text when the count belongs to a whole group.
+func _fixture_row(label: String, requested: Vector3, origin: Vector3, effective: Vector3,
+		outcome: String, queries: Variant) -> void:
+	_fixture_rows.append("| %s | (%.2f, %.2f) | (%.2f, %.2f) | (%.2f, %.2f) | %.2f m | %s | %s |" % [
+		label, requested.x, requested.z, origin.x, origin.z, effective.x, effective.z,
+		_xz_gap(requested, effective), outcome, str(queries)])
+
+
+func _print_fixture_table() -> void:
+	print("Reachable destinations (requested XZ, origin, effective XZ, XZ distance from the click, outcome, path queries):")
+	print("| Case | Requested | Origin | Effective | Distance | Outcome | Queries |")
+	print("|---|---|---|---|---|---|---|")
+	for row: String in _fixture_rows:
+		print(row)
+	_fixture_rows = []
+
+
+## Plans one leg through the planner and checks its outcome, its effective point and its distance.
+func _check_leg(planner: MovePlanner, origin: Vector3, requested: Vector3,
+		outcome: LegResult.Outcome, expected: Vector3, distance: float, tolerance: float,
+		label: String) -> LegResult:
+	var leg: LegResult = planner.plan(origin, requested)
+	_check(leg.get_outcome() == outcome, "%s: outcome %s (%s)" % [
+		label, LegResult.Outcome.find_key(outcome), leg.describe()])
+	if leg.is_accepted():
+		_check(_near_xz_within(leg.get_effective_point(), expected, tolerance),
+			"%s: effective point %s, expected %s" % [label, leg.get_effective_point(), expected])
+		_check(absf(leg.get_distance() - distance) <= tolerance,
+			"%s: %.3f m from the click, expected %.3f m" % [label, leg.get_distance(), distance])
+	return leg
+
+
+func _check_rejected(planner: MovePlanner, origin: Vector3, requested: Vector3, label: String) -> LegResult:
+	var leg: LegResult = planner.plan(origin, requested)
+	_check(not leg.is_accepted(), "%s: rejected (%s)" % [label, leg.describe()])
+	_check(not leg.get_reason().is_empty(), "%s: the reason is kept" % label)
+	return leg
+
+
+## A square outline in XZ, counter-clockwise.
+func _square(x0: float, z0: float, x1: float, z1: float) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(x0, z0), Vector2(x1, z0), Vector2(x1, z1), Vector2(x0, z1)])
+
+
+## A small, separate world: a Ground and one navigation region with the given polygons (XZ,
+## shared corners are shared vertices). The mesh is analytic: no bake, so the answers are exact.
+## Returns the nodes by name; _close_synthetic() frees them all.
+func _build_synthetic(cells: Array) -> Dictionary:
+	var viewport := SubViewport.new()
+	viewport.world_3d = World3D.new()
+	root.add_child(viewport)
+	var ground := Ground.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(100, 100)
+	ground.mesh = plane
+	viewport.add_child(ground)
+
+	var mesh := NavigationMesh.new()
+	var vertices := PackedVector3Array()
+	var index_of: Dictionary = {}
+	var polygons: Array[PackedInt32Array] = []
+	for cell: PackedVector2Array in cells:
+		var indices := PackedInt32Array()
+		for corner: Vector2 in cell:
+			if not index_of.has(corner):
+				index_of[corner] = vertices.size()
+				vertices.append(Vector3(corner.x, 0.0, corner.y))
+			indices.append(index_of[corner])
+		polygons.append(indices)
+	mesh.set_vertices(vertices)
+	for indices: PackedInt32Array in polygons:
+		mesh.add_polygon(indices)
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = mesh
+	viewport.add_child(region)
+
+	var provider := NavigationProvider.new()
+	provider.region = region
+	viewport.add_child(provider)
+	var planner := MovePlanner.new()
+	planner.ground = ground
+	planner.provider = provider
+	viewport.add_child(planner)
+	var dispatch := CommandDispatcher.new()
+	dispatch.ground = ground
+	dispatch.planner = planner
+	viewport.add_child(dispatch)
+	return {"viewport": viewport, "ground": ground, "provider": provider, "planner": planner,
+		"dispatch": dispatch}
+
+
+## Waits (bounded) until the synthetic map is in use; reports the reason if it is not.
+func _synthetic_ready(world: Dictionary, label: String) -> bool:
+	var provider: NavigationProvider = world["provider"]
+	var ready: bool = await provider.wait_until_ready(SYNC_FRAMES)
+	_check(ready, "%s: the synthetic map is in use within %d frames (%s)" % [
+		label, SYNC_FRAMES, provider.get_problem()])
+	return ready
+
+
+## Frees the synthetic world at once: the region, the planner and the units are its children.
+func _close_synthetic(world: Dictionary) -> void:
+	var viewport: SubViewport = world["viewport"]
+	root.remove_child(viewport)
+	viewport.free()
 
 
 func _inside_ground(path: PackedVector3Array) -> bool:

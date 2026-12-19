@@ -80,9 +80,10 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
 - Flow: main.gd (or later the AI) -> CommandDispatcher.submit(command, entities) -> per recipient:
   MovePlanner plans the leg (navigation scenes only) -> that entity's OrderQueue keeps the order with its
   path -> its Mover walks the path. Everything up to the visuals works without input, camera or Selection.
-  A recipient whose leg cannot be planned is skipped and keeps its orders; a Stop needs no plan.
+  A recipient whose leg is rejected is skipped and keeps its orders; a Stop needs no plan.
 - The dispatcher's `planner` decides the mode. Empty (F5, bare tests): one straight segment, always. Set
-  (the navigation lab): a move is rejected unless a real path exists. There is no straight-line fallback.
+  (the navigation lab): each leg is resolved from its own origin, exact or to the nearest point that recipient
+  can reach (M04.3). There is no straight-line fallback.
 - scripts/command.gd, move_command.gd, stop_command.gd: read-only plain data, shared by all recipients.
   MoveCommand has get_destination() and get_queue_mode() (REPLACE or APPEND).
 - Command immutability: values go in through the constructor and come out through methods; a Command
@@ -93,7 +94,9 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   command_accepted, markers and routes all use that object, never the sender's. Do not correct heights
   anywhere else, and do not give orders to OrderQueue or Mover directly: they check nothing.
 - scripts/command_dispatcher.gd: the one entry point. Checks first, so a rejected command changes
-  nothing. Returns the number of recipients; emits command_accepted once per command.
+  nothing. Returns the number of recipients; emits command_accepted once per command. For a move it
+  then emits move_accepted(command, marker_point) once: the marker's point is the endpoint of the accepting
+  unit nearest the click (MovePlanner.pick_nearest_effective). Each unit keeps its own endpoint.
 - scripts/order_queue.gd: component, owns the active and pending orders of one entity (later: one
   squad), each with its planned path. Must be a direct child of the entity; find it with
   OrderQueue.find_for(entity). replace_orders(order, path) and append_order(order, path) take a path
@@ -103,8 +106,10 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   queue is its only user. Arrival comes only from advance(), at most one per step, after the path's
   last point. Corners inside one order are passed in the same step. move_to() is one straight segment,
   for tests only.
-- scripts/navigation/move_planner.gd: MovePlanner, scene-local component that plans a leg on the
-  navigation region (see "Navigation lab"). Tolerances and units are documented in it.
+- scripts/navigation/move_planner.gd: MovePlanner, scene-local component that resolves a leg on the
+  navigation region (see "Navigation lab"). Returns a LegResult (scripts/navigation/leg_result.gd):
+  EXACT, ADJUSTED (nearest reachable point) or REJECTED, with the verified path. Geometry of the candidate
+  points: scripts/navigation/walkable_projection.gd. Tolerances and units are documented in the planner.
 - Controls: right click replaces orders, Shift + right click appends a waypoint, X (InputMap action
   command_stop, physical key, so it works on a Greek layout) stops and drops all orders.
 - Visuals only read gameplay state: scripts/move_confirmation.gd spawns one scenes/move_marker.tscn per
@@ -114,18 +119,21 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   is held). scripts/route_overlay.gd blends them with one number, the emphasis, through shader
   parameters only. Turn off `show_passive_routes` to show routes only with Shift. It processes only
   while a selected unit is moving or the emphasis is changing.
-- Debug output: `debug_logging` on CommandDispatcher, and on OrderQueue in unit.tscn (all units).
+- Debug output: `debug_logging` on CommandDispatcher (prints every leg: requested, origin, effective, distance,
+  outcome, queries), and on OrderQueue in unit.tscn (all units). Off by default.
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
 
-## Navigation lab (M04.2: units follow navigation paths; F5 stays straight)
+## Navigation lab (M04.3: blocked clicks go to the nearest reachable point; F5 stays straight)
 - scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D,
   a NavigationProvider and a MovePlanner. The lab gives the battlefield's CommandDispatcher the planner in
   _ready(). The obstacles are data in scripts/navigation/navigation_lab_layout.gd; the bake is built from
   them and the Ground once per load (no bake file).
-- Planning: a move is accepted only if a real path starts at the unit's position (XZ, 0.25 m), ends at a
-  walkable point within 0.25 m of the click, and has no gap. Otherwise it is rejected: a blocked click
-  (inside a solid or across a wall) is refused until M04.3. Shift waypoints are planned from the end of
-  the previous order. Constants and reasons: scripts/navigation/move_planner.gd.
+- Planning (M04.3), per recipient, from its own origin (its position, or the end of its last accepted order for
+  a queued Shift): EXACT if the server's path reaches the click (behind a wall: around it). Otherwise ADJUSTED
+  to the nearest walkable point that recipient reaches, measured in XZ from the click. Rejected: NaN or
+  infinity, outside the ground (both before any query), no map, a rotated region, an origin off the mesh,
+  or no reachable point. A rejection changes nothing. Ties go to the smaller X, then Z. Details and the
+  measured cases: docs/NAVIGATION.md. Constants and reasons: scripts/navigation/move_planner.gd.
 - Clearance: scripts/navigation/navigation_profile.gd (capsule 0.5 m, agent radius 0.75 m). Bake with
   carve = false: the holes are eroded like the map edge. Details and measurements: docs/NAVIGATION.md.
 - Route lines in the lab still join the destinations with straight lines (intent only) until M04.4.
@@ -232,8 +240,8 @@ EXAMPLE and a NOTE line (a real detour, its frame count): informational, not fai
   selection and preview code must not look inside an entity; it only knows its Selectable.
 
 ## Next milestone
-- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab) and M04.2 (path following in the lab)
-  are done. Next is M04.3: blocked destinations, the nearest physically reachable point for each order
-  origin (replaces only the rejection in MovePlanner). Then M04.4: routed route lines. Decisions and
-  measurements: docs/NAVIGATION.md. Deferred visual work (vegetation, mountains, weather, puddles, route
-  readability): docs/PROJECT_STATUS.md, "after v0.1" list.
+- Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab), M04.2 (path following in the lab) and
+  M04.3 (nearest reachable destinations) are done. Next is M04.4: routed route lines drawn on the real
+  paths (the lab notice says the lines are still straight). Decisions and measurements: docs/NAVIGATION.md.
+  Deferred visual work (vegetation, mountains, weather, puddles, route readability): docs/PROJECT_STATUS.md,
+  "after v0.1" list.
