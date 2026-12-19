@@ -2,6 +2,39 @@
 
 Durable decisions and measurements for the navigation work. Status of each stage: `docs/PROJECT_STATUS.md`.
 
+## Using navigation on a real map
+
+The lab is a test scene and stays one. A future map opts in to the same, tested chain:
+
+1. **Nodes** in the map's scene, as in `scenes/navigation_lab.tscn`: one `NavigationRegion3D` (not rotated or
+   scaled), a `NavigationProvider` with its `region`, and a `MovePlanner` with its `provider` and `ground`.
+2. **Dispatcher.** Set `planner` and turn on `navigation_required` on the map's `CommandDispatcher` (the lab does
+   both in `_ready()`).
+3. **Blockers.** Describe every static obstacle as a `NavigationFootprint` (XZ rectangle and height) in one list.
+   Build the visible objects from that list, or check them against it as `tests/test_navigation.gd` does.
+4. **Bake** once on load: `region.navigation_mesh = NavigationBuilder.bake(ground, region, footprints)`. Treat null
+   as a failed load.
+5. `NavigationProvider.wait_until_ready()` says when orders can be accepted. Until then moves are refused.
+
+| Situation | What happens |
+|---|---|
+| A blocker is missing from the list | The bake treats it as open ground and units walk through it. Nothing can detect this, so the list must be the only source |
+| No blockers at all | A valid mesh of the whole Ground; paths are straight |
+| Mesh missing, region disabled or not synchronized | Every move is refused, orders are kept, Stop works. Reason: `MovePlanner.get_last_rejection()` |
+| `planner` missing, `navigation_required` on | Every move is refused with an error; Stop works (M04.5) |
+| `planner` missing, `navigation_required` off | Straight lines. Only for a scene without blockers (F5) |
+
+Sloped or multi-level terrain is refused (one flat level only), so the real terrain needs its own step first.
+
+## M04.5: stress and regression
+
+Measurements, rerun commands and limits: `docs/NAVIGATION_BENCHMARK.md`. What changed for the rest of M04:
+- **Fixed:** without its planner the lab walked units straight through walls (only an error at load). The
+  dispatcher now has `navigation_required`; the lab turns it on.
+- **Corrected:** the smallest clearance is 0.511 m, not 0.53 m (200 different starts, against the 0.5 m capsule).
+- **Known:** the server does not always take the shorter side of an obstacle: up to 1.29 times the shortest way.
+  Units of one group may therefore split around a wall. The paths are valid; no route scoring is planned.
+
 ## M04.4: route lines on the planned paths (display only)
 
 **What is drawn.** For each selected unit that is moving: its remaining route, from where it stands now,
@@ -265,7 +298,7 @@ reason as text, for diagnostics. A timeout fails the test; it does not hang.
 
 ### Results (test suite, headless)
 - Corner clearance: the walkable chord at a rounded corner of the erosion is about 0.75 · cos 45° ≈ 0.53 m.
-  The threshold is the capsule radius (0.5 m), so the margin there is 3 cm. This is the closest a path
+  The threshold is the capsule radius (0.5 m), so the margin there is 3 cm (1.1 cm with 200 starts, M04.5). This is the closest a path
   comes to a solid in the lab.
 - Narrow gate (0.8 m): refused. The path goes around the end of the fence.
 - Wide gate (3.0 m): crossed straight, 1.50 m from both posts.

@@ -27,8 +27,9 @@ extends Node3D
 
 func _ready() -> void:
 	if commands == null or planner == null:
-		push_error("Navigation lab needs 'commands' and 'planner'; moves would be straight lines.")
-	else:
+		push_error("Navigation lab needs 'commands' and 'planner'; moves are not planned.")
+	if commands != null:
+		commands.navigation_required = true # this map has walls: never a straight line
 		commands.planner = planner
 	var footprints: Array[NavigationFootprint] = NavigationLabLayout.get_footprints()
 	_build_proxies(footprints)

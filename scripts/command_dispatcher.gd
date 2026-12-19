@@ -31,6 +31,9 @@ signal move_accepted(command: MoveCommand, marker_point: Vector3)
 ## resolved from its own origin (MovePlanner): exact, or to the nearest point it can reach.
 ## Nothing ever cuts through a wall, and a leg that cannot be resolved is rejected.
 @export var planner: MovePlanner
+## Turn this on for a map with blockers: without a planner, moves are then refused with an error
+## instead of walked in straight lines. Leave it off only where nothing can be in the way.
+@export var navigation_required: bool = false
 
 @export_group("Debug")
 ## Print commands to the Output panel.
@@ -67,6 +70,9 @@ func submit(command: Command, recipients: Array[Node3D]) -> int:
 			queue.cancel_orders()
 		command_accepted.emit(command, queues.size())
 		return queues.size()
+	if navigation_required and planner == null:
+		push_error("CommandDispatcher: this map requires navigation but has no planner; move refused.")
+		return 0
 	return _order_moves(_place_on_ground(move), queues)
 
 
