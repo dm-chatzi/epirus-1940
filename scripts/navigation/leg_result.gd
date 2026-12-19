@@ -5,7 +5,8 @@ extends RefCounted
 ## really stops) and the verified path (the only route the queue and the Mover will use).
 ##
 ## Built by MovePlanner through the factories below and read through the getters. Values are
-## not changed after creation. Units: metres and seconds; distances are XZ only.
+## not changed after creation: the path is copied when it comes in and when it goes out, because
+## GDScript passes packed arrays by reference. Units: metres and seconds; distances are XZ only.
 
 enum Outcome {
 	## The requested point is reached: the path ends at it (within MovePlanner.EXACT_TOLERANCE).
@@ -32,7 +33,7 @@ func _init(
 	_outcome = outcome
 	_origin = origin
 	_requested = requested
-	_path = path
+	_path = path.duplicate()
 	_reason = reason
 	_queries = queries
 
@@ -80,7 +81,7 @@ func get_effective_point() -> Vector3:
 ## The verified ground path: origin first, then corners, then the effective point.
 ## Empty when rejected. A copy: changing it changes nothing.
 func get_path() -> PackedVector3Array:
-	return _path
+	return _path.duplicate()
 
 
 ## XZ distance from the requested point to the effective point (metres). INF when rejected.

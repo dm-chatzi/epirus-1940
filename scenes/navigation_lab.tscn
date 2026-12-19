@@ -17,6 +17,9 @@ obstacles = NodePath("Obstacles")
 
 [node name="Main" parent="." instance=ExtResource("2_main")]
 
+[node name="CommandDispatcher" parent="Main" index="4"]
+navigation_required = true
+
 [node name="NavigationRegion3D" type="NavigationRegion3D" parent="."]
 
 [node name="NavigationProvider" type="Node" parent="." node_paths=PackedStringArray("region")]
@@ -40,3 +43,5 @@ offset_bottom = 84.0
 text = "NAVIGATION LAB: moves follow navigation paths around the obstacles.
 A click inside an obstacle goes to the nearest point the unit can reach.
 Route lines follow the planned paths; a mark is drawn at each ordered destination."
+
+[editable path="Main"]

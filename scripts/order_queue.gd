@@ -25,21 +25,23 @@ signal order_completed(order: MoveCommand)
 signal route_advanced
 
 
-## One accepted order and the path planned for it. Values are given at creation only.
+## One accepted order and the path planned for it. Values are given at creation only. It owns its
+## path: packed arrays are passed by reference, so the path is copied in and copied out.
 class PlannedOrder extends RefCounted:
 	var _command: MoveCommand
 	var _path: PackedVector3Array
 
 	func _init(command: MoveCommand, path: PackedVector3Array) -> void:
 		_command = command
-		_path = path
+		_path = path.duplicate()
 
 	func get_command() -> MoveCommand:
 		return _command
 
 	## The ground points: the start of this leg, the corners, then the end. Never empty.
+	## A copy.
 	func get_path() -> PackedVector3Array:
-		return _path
+		return _path.duplicate()
 
 	func get_end_point() -> Vector3:
 		return _path[-1]

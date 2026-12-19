@@ -46,8 +46,9 @@ func _process(delta: float) -> void:
 
 
 ## Starts walking `path` (ground points, element 0 is the start). It replaces any path in
-## progress, without an arrival. Arrival is always reported by a later advance(), never
-## from inside this call, even for a path with no distance in it.
+## progress, without an arrival. The Mover keeps its own copy: later changes of `path` do nothing.
+## Arrival is always reported by a later advance(), never from inside this call, even for a path
+## with no distance in it.
 func follow(path: PackedVector3Array) -> void:
 	if entity == null:
 		return
@@ -55,7 +56,7 @@ func follow(path: PackedVector3Array) -> void:
 		push_error("Mover '%s' was given an empty path; it stops." % entity.name)
 		stop()
 		return
-	_path = path
+	_path = path.duplicate()
 	_next = 1
 	_moving = true
 	set_process(true)

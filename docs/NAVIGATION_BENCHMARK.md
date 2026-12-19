@@ -3,6 +3,10 @@
 Measured on 2026-12-19. One sample machine, one run per table; a second run of the code-section tables
 gave medians within 7 % (half of them within 1 %), for medians of 0.1 ms or more.
 
+After M04.6A the correctness section gave the same results, and the medians of orders, walking and route rebuilds for 50
+and 200 units were within 8 % of M04.5 measured right before it (headless). Steps in which some units are
+idle varied more (0.034 to 0.041 ms). The tables below are still those of M04.5.
+
 ## Verdict
 
 - **Correctness: passed** for 10, 50, 100 and 200 units in all cases below.

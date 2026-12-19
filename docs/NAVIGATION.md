@@ -8,8 +8,9 @@ The lab is a test scene and stays one. A future map opts in to the same, tested 
 
 1. **Nodes** in the map's scene, as in `scenes/navigation_lab.tscn`: one `NavigationRegion3D` (not rotated or
    scaled), a `NavigationProvider` with its `region`, and a `MovePlanner` with its `provider` and `ground`.
-2. **Dispatcher.** Set `planner` and turn on `navigation_required` on the map's `CommandDispatcher` (the lab does
-   both in `_ready()`).
+2. **Dispatcher.** Set `planner` and turn on `navigation_required` on the map's `CommandDispatcher`. Set the
+   second one in the scene, not in code, so that it holds even when the wiring is wrong: the lab overrides it on
+   `Main/CommandDispatcher` in `navigation_lab.tscn` and gives the planner in `_ready()`.
 3. **Blockers.** Describe every static obstacle as a `NavigationFootprint` (XZ rectangle and height) in one list.
    Build the visible objects from that list, or check them against it as `tests/test_navigation.gd` does.
 4. **Bake** once on load: `region.navigation_mesh = NavigationBuilder.bake(ground, region, footprints)`. Treat null
@@ -21,16 +22,41 @@ The lab is a test scene and stays one. A future map opts in to the same, tested 
 | A blocker is missing from the list | The bake treats it as open ground and units walk through it. Nothing can detect this, so the list must be the only source |
 | No blockers at all | A valid mesh of the whole Ground; paths are straight |
 | Mesh missing, region disabled or not synchronized | Every move is refused, orders are kept, Stop works. Reason: `MovePlanner.get_last_rejection()` |
+| Mesh with more than one level | Every move is refused before any path query (M04.6A) |
+| Unit more than 1 cm off the mesh | Its REPLACE is refused, and its APPEND too when idle. It is never moved onto the mesh (M04.6A) |
 | `planner` missing, `navigation_required` on | Every move is refused with an error; Stop works (M04.5) |
 | `planner` missing, `navigation_required` off | Straight lines. Only for a scene without blockers (F5) |
 
 Sloped or multi-level terrain is refused (one flat level only), so the real terrain needs its own step first.
 
+## M04.6A: hardening after the external review
+
+Four findings, all reproduced first. Regression tests: `tests/test_navigation_hardening.gd`.
+
+**A. Starts off the mesh.** The server's path starts at the mesh point nearest the unit, and the planner puts the unit's
+real position there instead. With 0.25 m allowed between the two, the new first segment could cut a corner:
+from (-43.08, -31.00) to (-41.62, -28.55) the planned clearance was 0.346 m. `ORIGIN_TOLERANCE` is now 0.01 m.
+The mesh comes as close as 0.5107 m to a solid, so at least 0.5007 m is left for the 0.5 m capsule. A test
+measures that room on the lab's mesh. Another clearance profile or bake needs the same check.
+
+**B. Who owns a path.** GDScript passes packed arrays by reference. Rule: whoever stores a path copies it on the way in,
+and public getters return copies. The owners are `LegResult`, `OrderQueue.PlannedOrder` and `Mover`. Copies are
+made when an order is given, started or inspected, never per walking step.
+
+**C. Required navigation.** `navigation_required` was set by the lab through the same reference that could be missing.
+It is now a property in the scene file. A missing or wrong dispatcher reference, or a missing planner, gives refused
+moves and an error.
+
+**D. One level only.** The check now runs before the first path query, for every leg. Lifecycle: the mesh is scanned when
+its vertices differ from the last ones scanned (another mesh, or the same one changed in place), which also drops the
+cached candidates. Otherwise the remembered answer is used; the comparison itself is one engine call per leg. Assumptions:
+one region per map, and a static mesh. Orders already accepted are not checked again if the mesh changes later.
+
 ## M04.5: stress and regression
 
 Measurements, rerun commands and limits: `docs/NAVIGATION_BENCHMARK.md`. What changed for the rest of M04:
 - **Fixed:** without its planner the lab walked units straight through walls (only an error at load). The
-  dispatcher now has `navigation_required`; the lab turns it on.
+  dispatcher now has `navigation_required` (set in the lab's scene since M04.6A).
 - **Corrected:** the smallest clearance is 0.511 m, not 0.53 m (200 different starts, against the 0.5 m capsule).
 - **Known:** the server does not always take the shorter side of an obstacle: up to 1.29 times the shortest way.
   Units of one group may therefore split around a wall. The paths are valid; no route scoring is planned.
@@ -132,7 +158,7 @@ only accepts a candidate the unit can really reach.
    if inside the convex polygon, else its nearest edge point). Duplicates removed (0.1 mm grid). Sorted by
    distance, then ascending X, then Z.
 3. Candidates are checked in that order, each with its own path query from the origin. A path is accepted
-   only if it starts within 0.25 m of the origin and ends within 0.01 m of the candidate. A partial path is
+   only if it starts within `ORIGIN_TOLERANCE` of the origin and ends within 0.01 m of the candidate. A partial path is
    never accepted. The search stops after the first verified candidate, and any candidate within 5 mm of it
    is a tie: the smaller X wins, then the smaller Z.
 4. The verified path goes to the queue as it is. There is no second query for execution.
@@ -143,7 +169,7 @@ It is kept until the target, the mesh or the region transform changes. Nothing i
 **Tolerances (XZ, metres).**
 | Constant | Value | What it is |
 |---|---|---|
-| `ORIGIN_TOLERANCE` | 0.25 | origin to the server's first point (same as M04.2) |
+| `ORIGIN_TOLERANCE` | 0.01 | origin to the server's first point (0.25 until M04.6A) |
 | `EXACT_TOLERANCE` | 0.01 | numerical error: end of an exact path, and of a verified candidate |
 | `TIE_TOLERANCE` | 0.005 | distances (or X values) this close are a tie |
 | `REPEAT_TOLERANCE` | 0.01 | consecutive points closer than this count as one |
@@ -215,9 +241,9 @@ the mover reports arrival. Nothing else queries the server: not per frame, per r
 - `tests/test_path_following.gd`: the M04.2 and M04.3 suite (246 checks, headless).
 
 **Rules (measured or chosen)**
-- Units: metres and seconds. Tolerances compare XZ only: origin 0.25 m, destination 0.25 m (one cell),
+- Units: metres and seconds. Tolerances compare XZ only: origin 0.25 m (0.01 m since M04.6A), destination 0.25 m (one cell),
   consecutive points 0.01 m. The path's heights come from `Ground.get_surface_point`.
-- M04.2 rules, kept in M04.3 except where marked: the server's path starts within 0.25 m of the real origin;
+- M04.2 rules, kept in M04.3 except where marked: the server's path starts within 0.25 m (now 0.01 m) of the real origin;
   every coordinate is finite; partial paths and missing or unsynchronized maps are refused. Refused means nothing
   changes. **Changed in M04.3:** a blocked destination is no longer refused; it is adjusted to the nearest
   reachable point (see above), and the destination tolerance is now 0.01 m for EXACT.

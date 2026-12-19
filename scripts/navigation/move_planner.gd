@@ -21,9 +21,15 @@ extends Node
 ## Units: metres. Every tolerance compares XZ only; heights are not checked here.
 ## Owns no RIDs: queries go through NavigationProvider.
 
-## How far the origin may be from the first point the server returns (XZ, metres). Units
-## stand on walkable ground, so a larger gap means the origin is off the mesh.
-const ORIGIN_TOLERANCE: float = 0.25
+## How far the origin may be from the first point the server returns (XZ, metres): the mesh point
+## nearest the origin. A larger gap means the origin is off the mesh, and the leg is rejected.
+##
+## A path starts at the unit, not at that mesh point, so its first segment may leave the mesh by this
+## much. It must stay below the room between the mesh and the capsule radius: in the lab the mesh
+## comes as close as 0.5107 m to a solid, so 0.5007 m is left for the 0.5 m capsule
+## (tests/test_navigation_hardening.gd). 1 cm covers what a unit can really be off by: float noise and
+## a corner dropped by REPEAT_TOLERANCE. It was 0.25 m until M04.6A, which let paths cut corners.
+const ORIGIN_TOLERANCE: float = 0.01
 ## How far the path's end may be from the requested point for the leg to be EXACT (XZ,
 ## metres). This is numerical error only: the server snaps an on-mesh point to within float
 ## precision. The margin of the walls (0.75 m) is far larger and is handled by ADJUSTED.
@@ -51,7 +57,13 @@ var _query_count: int = 0
 var _search_count: int = 0
 ## Candidate lists built. One per distinct target: a group sharing a click reuses it.
 var _build_count: int = 0
+## Times the vertices of the mesh were scanned for a second level.
+var _level_check_count: int = 0
 var _last_rejection: String = ""
+
+## The vertices the one-level check last looked at, and its answer. See _has_one_level().
+var _checked_vertices := PackedVector3Array()
+var _checked_is_flat: bool = false
 
 ## The candidate list of the last target, kept while the mesh, the region transform and the
 ## target stay the same (planning is per click, never per frame).
@@ -77,6 +89,10 @@ func plan(from: Vector3, to: Vector3) -> LegResult:
 	var region: NavigationRegion3D = provider.region
 	if not region.global_transform.basis.is_equal_approx(Basis.IDENTITY):
 		return _reject(from, to, "the navigation region is rotated or scaled", queries_before)
+	# Before any query: with several levels, a direct path that looks right may be on another one.
+	if not _has_one_level(region.navigation_mesh):
+		return _reject(from, to, "the navigation mesh has more than one level; not supported",
+			queries_before)
 
 	# 1. The server's own path to the requested point.
 	var direct: PackedVector3Array = _query(from, to)
@@ -93,9 +109,6 @@ func plan(from: Vector3, to: Vector3) -> LegResult:
 		return LegResult.exact(from, to, _ground_path(from, direct), _query_count - queries_before)
 
 	# 2. The requested point is not reachable from here: the nearest reachable walkable point.
-	if not WalkableProjection.is_flat(region.navigation_mesh):
-		return _reject(from, to, "the navigation mesh has more than one level; not supported",
-			queries_before)
 	_search_count += 1
 	var chosen: WalkableProjection.Candidate = null
 	var chosen_path := PackedVector3Array()
@@ -136,6 +149,11 @@ func get_build_count() -> int:
 	return _build_count
 
 
+## Scans of the mesh for a second level since the scene started: one per mesh, not per leg.
+func get_level_check_count() -> int:
+	return _level_check_count
+
+
 ## The leg whose effective point is nearest its requested point (XZ), chosen for the one
 ## group marker. Ties within TIE_TOLERANCE go to the smaller X, then the smaller Z. Null for an
 ## empty list.
@@ -159,12 +177,26 @@ static func path_reaches(path: PackedVector3Array, from: Vector3, to: Vector3, t
 	return _xz_distance(path[0], from) <= ORIGIN_TOLERANCE and _xz_distance(path[-1], to) <= tolerance
 
 
-## Appends a point unless it repeats the last one (XZ, within REPEAT_TOLERANCE). Returns
-## the new path: a packed array is a value, so the caller must keep the result.
+## Appends a point to `path` itself, unless it repeats the last one (XZ, within REPEAT_TOLERANCE).
+## Returns the same array, for chaining: packed arrays are passed by reference.
 static func append_distinct(path: PackedVector3Array, point: Vector3) -> PackedVector3Array:
 	if path.is_empty() or _xz_distance(path[-1], point) > REPEAT_TOLERANCE:
 		path.append(point)
 	return path
+
+
+## Whether the mesh is one flat level. The scan runs only when the vertices differ from the last ones
+## checked: another mesh, or the same one changed in place. The comparison is done by the engine in
+## one call, so it is cheap for every leg. It looks at this region's mesh only: one region per map is
+## assumed, as in the rest of the planner.
+func _has_one_level(mesh: NavigationMesh) -> bool:
+	var vertices: PackedVector3Array = mesh.get_vertices()
+	if _level_check_count == 0 or vertices != _checked_vertices:
+		_level_check_count += 1
+		_checked_vertices = vertices
+		_checked_is_flat = WalkableProjection.is_flat(mesh)
+		_cache_mesh = null # candidates of the old vertices
+	return _checked_is_flat
 
 
 ## The candidates for `target`: built once per target, mesh and region transform.
@@ -189,6 +221,8 @@ func _query(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 
 ## The ground path of a verified server path: the real origin first, then the corners and the end.
+## The server's own first point is left out: it is within ORIGIN_TOLERANCE of the origin (checked by
+## the caller), so it would be a repeated point.
 func _ground_path(from: Vector3, raw: PackedVector3Array) -> PackedVector3Array:
 	var path := PackedVector3Array()
 	path = append_distinct(path, ground.get_surface_point(from))

@@ -26,10 +26,11 @@ extends Node3D
 
 
 func _ready() -> void:
+	# That this map requires navigation is not set here: navigation_lab.tscn sets it on the
+	# battlefield's dispatcher, so a missing or wrong reference below cannot turn it off.
 	if commands == null or planner == null:
-		push_error("Navigation lab needs 'commands' and 'planner'; moves are not planned.")
-	if commands != null:
-		commands.navigation_required = true # this map has walls: never a straight line
+		push_error("Navigation lab needs 'commands' and 'planner'; every move will be refused.")
+	else:
 		commands.planner = planner
 	var footprints: Array[NavigationFootprint] = NavigationLabLayout.get_footprints()
 	_build_proxies(footprints)

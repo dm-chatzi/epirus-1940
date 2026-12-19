@@ -39,7 +39,7 @@ It cannot test visuals or feel; those still need a manual run.
 After adding a new `class_name` outside the editor, run the same exe once with `--headless --path . --import`,
 otherwise the class is not found.
 
-Automated tests, run all eight (they can run at the same time;
+Automated tests, run all nine (they can run at the same time;
 synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
 
     <same exe> --headless --path . --script res://tests/test_selection.gd
@@ -50,6 +50,7 @@ synthetic mouse/keyboard input on the real main scene, plus bare-node tests):
     <same exe> --headless --path . --script res://tests/test_path_following.gd
     <same exe> --headless --path . --script res://tests/test_route_overlay.gd
     <same exe> --headless --path . --script res://tests/test_navigation_stress.gd
+    <same exe> --headless --path . --script res://tests/test_navigation_hardening.gd
 
 Shared helpers are in tests/test_base.gd, tests/navigation_geometry.gd and tests/navigation_stress.gd.
 Timings are separate and opt-in: benchmarks/navigation_benchmark.gd (commands in docs/NAVIGATION_BENCHMARK.md).
@@ -58,7 +59,7 @@ Run its timed sections alone, never next to other Godot processes.
 They set their own 1280x720 logical viewport, so the window size does not matter. Exit code 1 means a failed
 check or an unexpected engine error/warning. Expected and announced: one warning about a missing Camera3D
 (selection tests), one error about an unknown command (command tests) and one about a missing planner
-(navigation stress tests). test_path_following prints an
+(navigation stress tests). The hardening tests announce errors about a lab wired wrongly on purpose. test_path_following prints an
 EXAMPLE and a NOTE line (a real detour, its frame count), and test_route_overlay prints a table of the checked
 states: informational, not failures.
 
@@ -89,7 +90,8 @@ states: informational, not failures.
   A recipient whose leg is rejected is skipped and keeps its orders; a Stop needs no plan.
 - The dispatcher's `planner` decides the mode. Empty (F5, bare tests): one straight segment, always. Set
   (the navigation lab): each leg is resolved from its own origin, exact or to the nearest point that recipient
-  can reach (M04.3). There is no straight-line fallback. A map with blockers also sets `navigation_required`:
+  can reach (M04.3). There is no straight-line fallback. A map with blockers also sets `navigation_required`
+  in its scene file (the lab: an override on Main/CommandDispatcher in navigation_lab.tscn), never in code:
   then a missing planner refuses moves with an error instead of walking straight.
 - scripts/command.gd, move_command.gd, stop_command.gd: read-only plain data, shared by all recipients.
   MoveCommand has get_destination() and get_queue_mode() (REPLACE or APPEND).
@@ -137,6 +139,9 @@ states: informational, not failures.
   outcome, queries), and on OrderQueue in unit.tscn (all units). Off by default.
 - A new kind of command: a Command subclass, plus its case in CommandDispatcher.submit().
 
+- Path arrays (PackedVector3Array) are passed by reference in GDScript. LegResult, OrderQueue and Mover copy a path
+  when they store it, and public getters return copies. Keep that rule in new code that stores or returns a path.
+
 ## Navigation lab (M04.3: blocked clicks go to the nearest reachable point; M04.4: routes follow the paths; F5 stays straight)
 - scenes/navigation_lab.tscn (F6): instances main.tscn once, adds static obstacles, one NavigationRegion3D,
   a NavigationProvider and a MovePlanner. The lab gives the battlefield's CommandDispatcher the planner in
@@ -145,7 +150,7 @@ states: informational, not failures.
 - Planning (M04.3), per recipient, from its own origin (its position, or the end of its last accepted order for
   a queued Shift): EXACT if the server's path reaches the click (behind a wall: around it). Otherwise ADJUSTED
   to the nearest walkable point that recipient reaches, measured in XZ from the click. Rejected: NaN or
-  infinity, outside the ground (both before any query), no map, a rotated region, an origin off the mesh,
+  infinity, outside the ground (both before any query), no map, a rotated region, a mesh with several levels, an origin more than 1 cm off the mesh,
   or no reachable point. A rejection changes nothing. Ties go to the smaller X, then Z. Details and the
   measured cases: docs/NAVIGATION.md. Constants and reasons: scripts/navigation/move_planner.gd.
 - Clearance: scripts/navigation/navigation_profile.gd (capsule 0.5 m, agent radius 0.75 m). Bake with
@@ -154,7 +159,8 @@ states: informational, not failures.
   printed at the end), tests/test_path_following.gd (planning, movement, rejections, lab input) and
   tests/test_route_overlay.gd (what the overlay hands to the GPU, against the accepted plans, walked by
   hand on a fixed clock; prints a table) and tests/test_navigation_stress.gd (M04.5: groups of 10 and 50,
-  x1 against x5, spawn and teardown). Geometry helper: tests/navigation_geometry.gd.
+  x1 against x5, spawn and teardown) and tests/test_navigation_hardening.gd (M04.6A: starts off the mesh,
+  path ownership, wiring, several levels). Geometry helper: tests/navigation_geometry.gd.
 
 ## Winter ground (visual only)
 - materials/environment/winter_ground.tres on Ground's `Material Override`. Clear that property to get the
@@ -259,6 +265,7 @@ states: informational, not failures.
 - Milestone 04, Navigation & Pathfinding: M04.1 (navigation lab), M04.2 (path following in the lab),
   M04.3 (nearest reachable destinations), M04.4 (route lines on the planned paths) and M04.5 (stress and
   regression) are done. M04.4 is approved by the owner after its visual review; M04.5 has a manual check open.
+  M04.6A (hardening after an external review) is done: docs/NAVIGATION.md.
   Measured hot spot, not fixed: RouteOverlay rebuilds every route when one selected unit passes a corner
   (50 units: 5 ms, 200 units: 19 ms or more). Recommended before M05 (formations).
   Also open: a real-terrain compatibility check (Terrain3D with Godot 4.8), see docs/PROJECT_STATUS.md. Decisions and measurements: docs/NAVIGATION.md. Deferred visual work
